@@ -10,9 +10,9 @@ A Streamlit analytics dashboard for exploring employee salary data, comparing re
 - **Statistical Analysis:** Pearson/Spearman correlations, confidence intervals, Welch two-group salary tests, and Kruskal-Wallis comparisons for three or more groups
 - **Salary Predictor:** Linear Regression, Decision Tree, or Random Forest using the fitted preprocessing pipeline and original feature order
 - **Pattern:** K-Means (fixed at K=2), behavior-based groups, cluster counts and profiles, silhouette score, salary distributions, and 2D/3D views
-- **Advanced Unsupervised Learning Analytics:** interactive K-Means elbow/silhouette analysis, agglomerative clustering with dendrograms, DBSCAN, PCA, and IQR / Isolation Forest / LOF anomaly review
+- **Advanced Unsupervised Learning Analytics:** K-Means elbow, silhouette, Davies–Bouldin, and sampling-stability checks; agglomerative clustering with Ward/complete/average/single linkage; DBSCAN; PCA; and IQR/Z-score/Isolation Forest/LOF anomaly review
 - **Employee Insights:** department headcount, education salary comparison, age/experience versus salary, salary distribution, cluster profiles, and calculated observations
-- **Model Evaluation:** actual MAE, MSE, RMSE, R², actual-versus-predicted plot, and residual diagnostics
+- **Model Evaluation:** holdout MAE, MSE, RMSE, R², optional cached k-fold cross-validation, actual-versus-predicted plot, and residual diagnostics
 - **Smart Insights:** data-derived department, education, experience, salary, and cluster comparisons
 - **About Project:** current-run metrics, workflow, and interpretation limits
 
@@ -52,7 +52,7 @@ The bundled CSV also contains `EmployeeID` and `Name`; these are used for record
 ## Data, models, and results
 The project includes `data\employee_salary_cleaned.csv` but does not include serialized trained model files. The app loads the CSV from the project directory; change `DEFAULT_DATASET_PATH` in `app.py` if you move it. Regression models and the existing K-Means analysis are fitted using the CSV and current settings. Advanced analysis results are cached for responsive interaction. Employee-behavior clustering uses scaled age and experience and encoded department, education, and gender; it excludes employee names, IDs, and salary. Salary is shown only in cluster profiles. Hierarchical clustering uses a deterministic sample because its pairwise distance calculation grows quadratically with row count.
 
-The regression preprocessing is fitted within each training pipeline: numeric features are median-imputed and standardized; features loaded as categorical are most-frequent-imputed and one-hot encoded. Rows without a numeric salary target are omitted from regression training. Missing feature values are handled by the fitted pipeline. Duplicate and anomaly-flagged records are shown for review but are not automatically removed. Anomaly detection covers IQR boundaries for age, experience, and salary, plus Isolation Forest and Local Outlier Factor on employee behavior features.
+The regression preprocessing is fitted within each training pipeline: numeric features are median-imputed and standardized; features loaded as categorical are most-frequent-imputed and one-hot encoded. Rows without a numeric salary target are omitted from regression training. Missing feature values are handled by the fitted pipeline. Duplicate and anomaly-flagged records are shown for review but are not automatically removed. Anomaly review includes IQR and Z-score checks for age, experience, and salary, plus Isolation Forest and Local Outlier Factor on employee behavior features.
 
 ### Windows Application Control
 If Windows reports that an application-control policy blocked a pandas or scikit-learn DLL, do not disable or bypass that policy. Use an organization-approved Python environment or ask the administrator to approve/provide the required runtime and packages. Reinstalling packages alone may not resolve a policy block.

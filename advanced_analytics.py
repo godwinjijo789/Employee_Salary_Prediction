@@ -12,7 +12,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import PCA
 from sklearn.ensemble import IsolationForest
 from sklearn.impute import SimpleImputer
-from sklearn.metrics import adjusted_rand_score, silhouette_score
+from sklearn.metrics import adjusted_rand_score, davies_bouldin_score, silhouette_score
 from sklearn.neighbors import LocalOutlierFactor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -93,6 +93,13 @@ def _silhouette(matrix, labels):
     ))
 
 
+def _davies_bouldin(matrix, labels):
+    unique_labels = np.unique(labels)
+    if len(unique_labels) < 2 or len(unique_labels) >= len(labels):
+        return None
+    return float(davies_bouldin_score(matrix, labels))
+
+
 @st.cache_data(show_spinner=False, max_entries=12)
 def kmeans_elbow(matrix):
     max_clusters = min(10, len(matrix) - 1)
@@ -109,8 +116,38 @@ def kmeans_elbow(matrix):
             "Clusters": count,
             "Inertia": float(model.inertia_),
             "Silhouette": _silhouette(matrix, model.labels_) if count > 1 else np.nan,
+            "Davies-Bouldin": _davies_bouldin(matrix, model.labels_) if count > 1 else np.nan,
         })
     return pd.DataFrame(rows)
+
+
+@st.cache_data(show_spinner=False, max_entries=12)
+def kmeans_sampling_stability(matrix, cluster_count):
+    if len(matrix) < cluster_count + 2:
+        return None, None
+    sample_size = min(len(matrix), max(cluster_count + 1, int(len(matrix) * 0.8)))
+    rng = np.random.default_rng(RANDOM_STATE)
+    samples = []
+    for _ in range(3):
+        indices = np.sort(rng.choice(len(matrix), size=sample_size, replace=False))
+        model = KMeans(
+            n_clusters=cluster_count,
+            n_init=10,
+            random_state=RANDOM_STATE,
+        ).fit(matrix[indices])
+        samples.append((indices, model))
+
+    agreements = []
+    for first in range(len(samples)):
+        for second in range(first + 1, len(samples)):
+            common = np.intersect1d(samples[first][0], samples[second][0])
+            if len(common) > cluster_count:
+                first_labels = samples[first][1].predict(matrix[common])
+                second_labels = samples[second][1].predict(matrix[common])
+                agreements.append(adjusted_rand_score(first_labels, second_labels))
+    if not agreements:
+        return None, None
+    return float(np.mean(agreements)), float(np.min(agreements))
 
 
 @st.cache_data(show_spinner=False, max_entries=12)
@@ -124,7 +161,12 @@ def fit_kmeans(data, matrix, cluster_count):
     ).fit(matrix)
     records = data.copy().reset_index(drop=True)
     records["Cluster"] = model.labels_
-    return records, model.cluster_centers_, _silhouette(matrix, model.labels_)
+    return (
+        records,
+        model.cluster_centers_,
+        _silhouette(matrix, model.labels_),
+        _davies_bouldin(matrix, model.labels_),
+    )
 
 
 @st.cache_data(show_spinner=False, max_entries=12)
@@ -152,6 +194,7 @@ def fit_hierarchical(data, matrix, cluster_count, method):
         tree,
         sample_indices,
         _silhouette(sampled_matrix, labels),
+        _davies_bouldin(sampled_matrix, labels),
     )
 
 
@@ -229,6 +272,49 @@ def detect_iqr_outliers(data):
     flagged = flagged[flagged["IQR flagged fields"] != ""]
     summary = pd.DataFrame(rows)
     return summary, flagged, flags
+
+
+def detect_zscore_outliers(data, threshold=3.0):
+    if threshold <= 0:
+        raise ValueError("The Z-score threshold must be greater than zero.")
+    rows = []
+    flags = pd.DataFrame(False, index=data.index, columns=ANOMALY_NUMERIC_FEATURES)
+    for column in ANOMALY_NUMERIC_FEATURES:
+        if column not in data:
+            continue
+        values = pd.to_numeric(data[column], errors="coerce").replace(
+            [np.inf, -np.inf], np.nan
+        )
+        valid = values.dropna()
+        if valid.empty:
+            continue
+        mean = float(valid.mean())
+        standard_deviation = float(valid.std(ddof=0))
+        lower = mean - threshold * standard_deviation
+        upper = mean + threshold * standard_deviation
+        column_flags = (
+            (values < lower) | (values > upper)
+            if standard_deviation > 0
+            else pd.Series(False, index=values.index)
+        )
+        flags[column] = column_flags.fillna(False)
+        rows.append({
+            "Feature": column,
+            "Valid records": int(valid.size),
+            "Z-score threshold": float(threshold),
+            "Lower boundary": lower,
+            "Upper boundary": upper,
+            "Flagged records": int(flags[column].sum()),
+            "Flagged (%)": float(flags[column].sum() / valid.size * 100),
+        })
+
+    flagged = data.copy()
+    flagged["Z-score flagged fields"] = flags.apply(
+        lambda row: ", ".join(row.index[row].tolist()),
+        axis=1,
+    )
+    flagged = flagged[flagged["Z-score flagged fields"] != ""]
+    return pd.DataFrame(rows), flagged, flags
 
 
 def _record_view(records):
@@ -356,10 +442,11 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
     )
     with st.spinner("Calculating the elbow curve and employee clusters..."):
         elbow = kmeans_elbow(matrix)
-        result, centers, score = fit_kmeans(records, matrix, selected_k)
+        result, centers, score, db_score = fit_kmeans(records, matrix, selected_k)
+        stability_mean, stability_min = kmeans_sampling_stability(matrix, selected_k)
         scores, _, _ = fit_pca(matrix)
 
-    left, right = st.columns(2)
+    left, middle, right = st.columns(3)
     with left:
         fig = px.line(
             elbow,
@@ -371,7 +458,7 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
         )
         fig.add_vline(x=selected_k, line_dash="dash", line_color=COLORS[2])
         st.plotly_chart(fig_theme(fig), width="stretch")
-    with right:
+    with middle:
         silhouette_rows = elbow.dropna(subset=["Silhouette"])
         fig = px.line(
             silhouette_rows,
@@ -383,14 +470,49 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
         )
         fig.add_vline(x=selected_k, line_dash="dash", line_color=COLORS[2])
         st.plotly_chart(fig_theme(fig), width="stretch")
+    with right:
+        db_rows = elbow.dropna(subset=["Davies-Bouldin"])
+        fig = px.line(
+            db_rows,
+            x="Clusters",
+            y="Davies-Bouldin",
+            markers=True,
+            color_discrete_sequence=[COLORS[3]],
+            title="Davies–Bouldin index by cluster count · lower is better",
+        )
+        fig.add_vline(x=selected_k, line_dash="dash", line_color=COLORS[2])
+        st.plotly_chart(fig_theme(fig), width="stretch")
 
     sizes = result["Cluster"].value_counts().sort_index().rename_axis("Cluster").reset_index(
         name="Employees"
     )
+    metric_cols = st.columns(4)
+    metric_cols[0].metric(
+        "Silhouette",
+        f"{score:.3f}" if score is not None else "Unavailable",
+        help="Higher values indicate better-separated groups.",
+        border=True,
+    )
+    metric_cols[1].metric(
+        "Davies–Bouldin",
+        f"{db_score:.3f}" if db_score is not None else "Unavailable",
+        help="Lower values indicate more distinct groups.",
+        border=True,
+    )
+    metric_cols[2].metric(
+        "Sampling stability · mean ARI",
+        f"{stability_mean:.3f}" if stability_mean is not None else "Unavailable",
+        help="Average agreement between three deterministic 80% samples.",
+        border=True,
+    )
+    metric_cols[3].metric(
+        "Sampling stability · lowest ARI",
+        f"{stability_min:.3f}" if stability_min is not None else "Unavailable",
+        help="Lowest pairwise adjusted Rand agreement between the samples.",
+        border=True,
+    )
     first, second = st.columns([1, 1.5])
     with first:
-        st.metric("Silhouette score", f"{score:.3f}" if score is not None else "Unavailable",
-                  border=True)
         fig = px.pie(
             sizes.assign(Label=sizes["Cluster"].map(lambda value: f"Cluster {value}")),
             names="Label",
@@ -432,9 +554,9 @@ def _render_hierarchical(records, matrix, fig_theme, money):
         return
     method = st.selectbox(
         "Linkage method",
-        ["ward", "complete", "average"],
+        ["ward", "complete", "average", "single"],
         format_func=str.title,
-        help="Ward minimizes within-group variance; complete uses the farthest pair; average uses mean pairwise distance.",
+        help="Ward minimizes within-group variance; complete uses the farthest pair; average uses mean distance; single uses the nearest pair.",
         key="hierarchical_linkage",
     )
     max_clusters = min(8, HIERARCHICAL_SAMPLE_LIMIT - 1, len(matrix) - 1)
@@ -446,7 +568,7 @@ def _render_hierarchical(records, matrix, fig_theme, money):
         key="hierarchical_k",
     )
     with st.spinner("Building the hierarchy on a deterministic employee sample..."):
-        sampled, sampled_matrix, labels, tree, sample_indices, score = fit_hierarchical(
+        sampled, sampled_matrix, labels, tree, sample_indices, score, db_score = fit_hierarchical(
             records, matrix, cluster_count, method
         )
         km = KMeans(n_clusters=cluster_count, n_init=10, random_state=RANDOM_STATE)
@@ -454,11 +576,17 @@ def _render_hierarchical(records, matrix, fig_theme, money):
         projection, _, _ = fit_pca(matrix)
         sampled_scores = projection[sample_indices]
 
-    left, right, third = st.columns(3)
+    left, right, third, fourth = st.columns(4)
     left.metric("Employees in hierarchy", f"{len(sampled):,}", border=True)
     right.metric("Silhouette score", f"{score:.3f}" if score is not None else "Unavailable",
                  border=True)
     third.metric(
+        "Davies–Bouldin",
+        f"{db_score:.3f}" if db_score is not None else "Unavailable",
+        help="Lower values indicate more distinct groups.",
+        border=True,
+    )
+    fourth.metric(
         "Agreement with K-Means",
         f"{adjusted_rand_score(labels, km_labels):.3f}",
         help="Adjusted Rand index: 1 is identical grouping; values near 0 indicate chance-level agreement.",
@@ -541,13 +669,24 @@ def _render_dbscan(records, matrix, fig_theme, money):
     visible_labels = labels[labels != -1]
     visible_matrix = matrix[labels != -1]
     score = _silhouette(visible_matrix, visible_labels) if len(visible_labels) else None
+    db_score = _davies_bouldin(visible_matrix, visible_labels) if len(visible_labels) else None
     metric_cols = st.columns(3)
     metric_cols[0].metric("Dense groups", f"{n_clusters:,}", border=True)
     metric_cols[1].metric("Noise points", f"{noise_count:,}", border=True)
     metric_cols[2].metric("Noise share", f"{noise_percent:.1f}%", border=True)
-    st.metric("Silhouette · clustered points only",
-              f"{score:.3f}" if score is not None else "Unavailable",
-              help="Noise points are excluded from this silhouette calculation.", border=True)
+    evaluation_cols = st.columns(2)
+    evaluation_cols[0].metric(
+        "Silhouette · clustered points only",
+        f"{score:.3f}" if score is not None else "Unavailable",
+        help="Noise points are excluded from this silhouette calculation; higher is better.",
+        border=True,
+    )
+    evaluation_cols[1].metric(
+        "Davies–Bouldin · clustered points only",
+        f"{db_score:.3f}" if db_score is not None else "Unavailable",
+        help="Noise points are excluded from this index; lower is better.",
+        border=True,
+    )
     chart_col, distribution_col = st.columns([1.5, 1])
     with chart_col:
         _cluster_scatter(
@@ -715,6 +854,39 @@ def _render_anomalies(data, records, matrix, fig_theme):
                 st.dataframe(_record_view(iqr_records).head(200), hide_index=True,
                              width="stretch", alt="IQR-flagged employee records")
 
+    with st.expander("Compare with a Z-score rule"):
+        threshold = st.slider(
+            "Absolute Z-score threshold",
+            min_value=2.0,
+            max_value=4.0,
+            value=3.0,
+            step=0.5,
+            help="A common starting point is 3 standard deviations; this rule works best for roughly bell-shaped data.",
+            key="zscore_threshold",
+        )
+        zscore_summary, zscore_records, _ = detect_zscore_outliers(data, threshold)
+        if zscore_summary.empty:
+            st.info("No numeric age, experience, or salary values are available for Z-score analysis.")
+        else:
+            st.dataframe(
+                zscore_summary.style.format({
+                    "Lower boundary": "{:,.2f}",
+                    "Upper boundary": "{:,.2f}",
+                    "Flagged (%)": "{:.2f}%",
+                }),
+                hide_index=True,
+                width="stretch",
+                alt="Z-score boundaries and flagged counts",
+            )
+            st.caption("Use Z-score flags as a comparison, not as ground truth; skewed fields are often better assessed with IQR.")
+            if not zscore_records.empty:
+                st.dataframe(
+                    _record_view(zscore_records).head(100),
+                    hide_index=True,
+                    width="stretch",
+                    alt="Z-score flagged employee records",
+                )
+
     contamination = st.slider(
         "Expected anomalous share",
         min_value=0.01,
@@ -827,7 +999,7 @@ def render_advanced_analytics(data, fig_theme, money):
     elif section == "Hierarchical Clustering":
         st.markdown(
             "Agglomerative clustering starts with individual employees and merges the closest groups. "
-            "Ward favors compact groups; complete and average linkage define distance between groups differently."
+            "Ward favors compact groups; complete, average, and single linkage use different pairwise distances."
         )
         _render_hierarchical(records, matrix, fig_theme, money)
     elif section == "DBSCAN Analysis":

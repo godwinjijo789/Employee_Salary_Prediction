@@ -13,7 +13,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import KFold, cross_validate, train_test_split
 from sklearn.linear_model import LinearRegression
 from sklearn.tree import DecisionTreeRegressor
 from sklearn.ensemble import RandomForestRegressor
@@ -270,6 +270,15 @@ def make_preprocessor(numeric, categorical, scale_numeric=True):
         ("cat", Pipeline(cat_steps), categorical),
     ], remainder="drop")
 
+def make_regression_models(random_state):
+    return {
+        "Linear Regression": LinearRegression(),
+        "Decision Tree": DecisionTreeRegressor(random_state=random_state, min_samples_leaf=2),
+        "Random Forest": RandomForestRegressor(
+            n_estimators=250, random_state=random_state, min_samples_leaf=2, n_jobs=-1
+        ),
+    }
+
 def train_regressors(df, target, features, test_size, random_state):
     work = df[features + [target]].copy()
     work[target] = pd.to_numeric(work[target], errors="coerce")
@@ -283,13 +292,7 @@ def train_regressors(df, target, features, test_size, random_state):
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=test_size, random_state=random_state
     )
-    models = {
-        "Linear Regression": LinearRegression(),
-        "Decision Tree": DecisionTreeRegressor(random_state=random_state, min_samples_leaf=2),
-        "Random Forest": RandomForestRegressor(
-            n_estimators=250, random_state=random_state, min_samples_leaf=2, n_jobs=-1
-        ),
-    }
+    models = make_regression_models(random_state)
     fitted, rows, predictions = {}, [], {}
     for name, model in models.items():
         pipe = Pipeline([
@@ -309,6 +312,51 @@ def train_regressors(df, target, features, test_size, random_state):
             "R² Score": r2_score(y_test, pred),
         })
     return fitted, pd.DataFrame(rows), X_test, y_test, predictions, work
+
+@st.cache_data(show_spinner=False, max_entries=6)
+def cross_validate_regressors(df, target, features, folds, random_state):
+    if folds < 2:
+        raise ValueError("Cross-validation needs at least two folds.")
+    work = df[features + [target]].copy()
+    work[target] = pd.to_numeric(work[target], errors="coerce")
+    work = work.dropna(subset=[target])
+    if len(work) < max(10, folds * 2):
+        raise ValueError("There are too few valid salary rows for the selected fold count.")
+    X, y = work[features], work[target]
+    if y.nunique() < 2:
+        raise ValueError("Salary must contain at least two different numeric values.")
+    numeric, categorical = get_feature_types(X, features)
+    splitter = KFold(n_splits=folds, shuffle=True, random_state=random_state)
+    scoring = {
+        "MAE": "neg_mean_absolute_error",
+        "RMSE": "neg_root_mean_squared_error",
+        "R2": "r2",
+    }
+    rows = []
+    for name, model in make_regression_models(random_state).items():
+        pipeline = Pipeline([
+            ("preprocess", make_preprocessor(numeric, categorical, scale_numeric=True)),
+            ("model", model),
+        ])
+        scores = cross_validate(
+            pipeline,
+            X,
+            y,
+            cv=splitter,
+            scoring=scoring,
+            n_jobs=1,
+            error_score="raise",
+        )
+        rows.append({
+            "Model": name,
+            "MAE mean (₹)": float(-scores["test_MAE"].mean()),
+            "MAE std (₹)": float(scores["test_MAE"].std()),
+            "RMSE mean (₹)": float(-scores["test_RMSE"].mean()),
+            "RMSE std (₹)": float(scores["test_RMSE"].std()),
+            "R² mean": float(scores["test_R2"].mean()),
+            "R² std": float(scores["test_R2"].std()),
+        })
+    return pd.DataFrame(rows)
 
 def run_clustering(df, features, k, random_state):
     X = df[features].copy()
@@ -2076,6 +2124,52 @@ elif page == "Model Evaluation":
     st.caption(
         "Lower MAE/RMSE is better. R² near 1 is better; negative R² is worse than the mean baseline."
     )
+    with st.expander("Cross-validation · compare models across multiple splits"):
+        st.caption(
+            "Each fold fits its own preprocessing pipeline on its training rows, then evaluates on held-out rows. "
+            "This complements the single test-set scorecard above."
+        )
+        folds = st.slider(
+            "Number of folds",
+            min_value=3,
+            max_value=10,
+            value=5,
+            help="More folds take longer; the default is 5-fold cross-validation.",
+            key="regression_cv_folds",
+        )
+        cv_signature = (data_fingerprint, folds, int(random_state))
+        cv_state = st.session_state.get("salary_cross_validation")
+        if cv_state is not None and cv_state["signature"] != cv_signature:
+            st.session_state["salary_cross_validation"] = None
+            cv_state = None
+        if st.button("Run cross-validation", key="run_regression_cv"):
+            try:
+                with st.spinner(f"Evaluating regression models across {folds} folds..."):
+                    cv_results = cross_validate_regressors(
+                        df,
+                        "Salary",
+                        ["Age", "Experience", "Department", "Education", "Gender"],
+                        folds,
+                        int(random_state),
+                    )
+                cv_state = {"signature": cv_signature, "results": cv_results}
+                st.session_state["salary_cross_validation"] = cv_state
+            except ValueError as error:
+                st.error(f"Cross-validation could not be completed: {error}")
+        if cv_state is not None:
+            st.dataframe(
+                cv_state["results"].style.format({
+                    "MAE mean (₹)": "₹{:,.2f}",
+                    "MAE std (₹)": "₹{:,.2f}",
+                    "RMSE mean (₹)": "₹{:,.2f}",
+                    "RMSE std (₹)": "₹{:,.2f}",
+                    "R² mean": "{:.4f}",
+                    "R² std": "{:.4f}",
+                }),
+                hide_index=True,
+                width="stretch",
+                alt="Regression model cross-validation scores and fold variation",
+            )
     metrics_col, error_col = st.columns([1, 1.3])
     with metrics_col.container(border=True, key="card-model-scorecard"):
         st.markdown("**Test-set scorecard**")

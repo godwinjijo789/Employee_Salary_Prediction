@@ -5,6 +5,7 @@ import pandas as pd
 
 from advanced_analytics import (
     detect_iqr_outliers,
+    detect_zscore_outliers,
     fit_dbscan,
     fit_hierarchical,
     fit_isolation_forest,
@@ -12,6 +13,7 @@ from advanced_analytics import (
     fit_local_outlier_factor,
     fit_pca,
     kmeans_elbow,
+    kmeans_sampling_stability,
     prepare_behavior_features,
 )
 
@@ -78,12 +80,19 @@ class UnsupervisedModelTests(unittest.TestCase):
         records = employee_records(len(matrix))
 
         elbow = kmeans_elbow(matrix)
-        result, centers, score = fit_kmeans(records, matrix, 2)
+        result, centers, score, db_score = fit_kmeans(records, matrix, 2)
+        stability_mean, stability_min = kmeans_sampling_stability(matrix, 2)
 
         self.assertEqual(elbow["Clusters"].tolist(), list(range(1, 11)))
+        self.assertIn("Davies-Bouldin", elbow.columns)
         self.assertEqual(len(result["Cluster"].unique()), 2)
         self.assertEqual(centers.shape, (2, 2))
         self.assertIsNotNone(score)
+        self.assertIsNotNone(db_score)
+        self.assertGreaterEqual(stability_mean, 0)
+        self.assertLessEqual(stability_mean, 1)
+        self.assertGreaterEqual(stability_min, 0)
+        self.assertLessEqual(stability_min, 1)
 
     def test_hierarchical_returns_profiles_labels_and_dendrogram_tree(self):
         rng = np.random.default_rng(7)
@@ -92,19 +101,21 @@ class UnsupervisedModelTests(unittest.TestCase):
             rng.normal(1, 0.3, size=(20, 2)),
         ])
 
-        result, sampled_matrix, labels, tree, indices, score = fit_hierarchical(
-            employee_records(len(matrix)),
-            matrix,
-            2,
-            "ward",
-        )
+        for method in ("ward", "complete", "average", "single"):
+            result, sampled_matrix, labels, tree, indices, score, db_score = fit_hierarchical(
+                employee_records(len(matrix)),
+                matrix,
+                2,
+                method,
+            )
 
-        self.assertEqual(len(result), len(matrix))
-        self.assertEqual(sampled_matrix.shape, matrix.shape)
-        self.assertEqual(len(labels), len(matrix))
-        self.assertEqual(tree.shape, (len(matrix) - 1, 4))
-        self.assertEqual(len(indices), len(matrix))
-        self.assertIsNotNone(score)
+            self.assertEqual(len(result), len(matrix))
+            self.assertEqual(sampled_matrix.shape, matrix.shape)
+            self.assertEqual(len(labels), len(matrix))
+            self.assertEqual(tree.shape, (len(matrix) - 1, 4))
+            self.assertEqual(len(indices), len(matrix))
+            self.assertIsNotNone(score)
+            self.assertIsNotNone(db_score)
 
     def test_dbscan_identifies_separated_groups_and_noise(self):
         rng = np.random.default_rng(42)
@@ -151,6 +162,20 @@ class IqrDetectionTests(unittest.TestCase):
         self.assertEqual(set(summary["Feature"]), {"Age", "Experience", "Salary"})
         self.assertEqual(len(flagged), 1)
         self.assertIn("Salary", flagged.iloc[0]["IQR flagged fields"])
+        self.assertEqual(flags["Salary"].sum(), 1)
+
+    def test_zscore_flags_extreme_numeric_values(self):
+        data = pd.DataFrame({
+            "Age": [30, 31, 32, 29, 33, 31, 30, 32, 100],
+            "Experience": [1, 2, 3, 4, 5, 6, 7, 8, 40],
+            "Salary": [30000, 32000, 34000, 36000, 38000, 40000, 42000, 44000, 500000],
+        })
+
+        summary, flagged, flags = detect_zscore_outliers(data, threshold=2.0)
+
+        self.assertEqual(set(summary["Feature"]), {"Age", "Experience", "Salary"})
+        self.assertEqual(len(flagged), 1)
+        self.assertIn("Salary", flagged.iloc[0]["Z-score flagged fields"])
         self.assertEqual(flags["Salary"].sum(), 1)
 
 

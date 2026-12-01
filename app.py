@@ -1,4 +1,3 @@
-import io
 import warnings
 from html import escape
 from pathlib import Path
@@ -21,6 +20,7 @@ from sklearn.cluster import KMeans
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, silhouette_score
 from statistical_analysis import analyze_correlation, compare_salary_groups
 from advanced_analytics import render_advanced_analytics, render_employee_insights
+from model_evaluation_report import build_model_evaluation_pdf
 
 warnings.filterwarnings("ignore")
 
@@ -250,7 +250,9 @@ def validate_dataset(df):
     return missing
 
 def select_page(page_name):
-    st.session_state["active_dashboard_page"] = page_name
+    if st.session_state["active_dashboard_page"] != page_name:
+        st.session_state["active_dashboard_page"] = page_name
+        st.session_state["scroll_to_page_top"] = True
 
 def get_feature_types(df, features):
     numeric = [c for c in features if pd.api.types.is_numeric_dtype(df[c])]
@@ -357,6 +359,10 @@ def cross_validate_regressors(df, target, features, folds, random_state):
             "R² std": float(scores["test_R2"].std()),
         })
     return pd.DataFrame(rows)
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def cached_model_evaluation_pdf(metrics, diagnostics, selected_model, cv_results):
+    return build_model_evaluation_pdf(metrics, diagnostics, selected_model, cv_results)
 
 def run_clustering(df, features, k, random_state):
     X = df[features].copy()
@@ -489,6 +495,62 @@ for option in navigation_pages:
         args=(option,),
     )
 page = st.session_state["active_dashboard_page"]
+should_scroll_to_top = st.session_state.pop("scroll_to_page_top", False)
+st.html(
+    f"""
+    <script>
+    (() => {{
+        const scrollMainToTop = () => {{
+            const main = document.querySelector("main, section.main");
+            if (main) main.scrollTop = 0;
+            window.scrollTo(0, 0);
+        }};
+
+        if (!window.__salaryScopeScrollHandlerInstalled) {{
+            window.__salaryScopeScrollHandlerInstalled = true;
+            const findTab = (event) => {{
+                const target = event.target instanceof Element
+                    ? event.target
+                    : event.target?.parentElement;
+                return target?.closest('[role="tab"]');
+            }};
+
+            document.addEventListener("click", (event) => {{
+                const tab = findTab(event);
+                if (tab && tab.getAttribute("aria-selected") !== "true") {{
+                    requestAnimationFrame(scrollMainToTop);
+                }}
+            }}, true);
+
+            document.addEventListener("keydown", (event) => {{
+                const tab = findTab(event);
+                if (!tab) return;
+                const tabs = Array.from(
+                    tab.closest('[role="tablist"]')?.querySelectorAll('[role="tab"]') || []
+                );
+                const selectedIndex = tabs.findIndex(
+                    item => item.getAttribute("aria-selected") === "true"
+                );
+                if (selectedIndex < 0) return;
+
+                let nextIndex = selectedIndex;
+                if (event.key === "ArrowRight") nextIndex = (selectedIndex + 1) % tabs.length;
+                if (event.key === "ArrowLeft") nextIndex = (selectedIndex - 1 + tabs.length) % tabs.length;
+                if (event.key === "Home") nextIndex = 0;
+                if (event.key === "End") nextIndex = tabs.length - 1;
+                if (event.key === "Enter" || event.key === " ") nextIndex = tabs.indexOf(tab);
+                if (nextIndex !== selectedIndex) requestAnimationFrame(scrollMainToTop);
+            }}, true);
+        }}
+
+        if ({str(should_scroll_to_top).lower()}) {{
+            requestAnimationFrame(scrollMainToTop);
+        }}
+    }})();
+    </script>
+    """,
+    unsafe_allow_javascript=True,
+)
 
 try:
     df = load_default_dataset(
@@ -1862,7 +1924,6 @@ elif page == "Pattern":
 elif page == "Advanced Unsupervised Learning Analytics":
     page_header(
         "Advanced Unsupervised Learning Analytics",
-        "Explore employee groups, low-dimensional structure, dense neighborhoods, and records to investigate.",
     )
     render_advanced_analytics(df, fig_theme, money)
 
@@ -2271,7 +2332,7 @@ elif page == "Model Evaluation":
             labels={"Residual": "Residual (₹)"},
         )
         fig.add_vline(x=0, line_dash="dash", line_color="#EF4444")
-        fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
+        fig.update_xaxes(tickprefix="₹", tickformat="~s", tickfont=dict(size=11))
         st.plotly_chart(fig_theme(fig), width="stretch")
     with spread_col.container(border=True, key="viz-model-residual-spread"):
         st.markdown("**Residuals vs. predicted salary**")
@@ -2285,11 +2346,28 @@ elif page == "Model Evaluation":
             labels={"Predicted salary": "Predicted salary (₹)", "Residual": "Residual (₹)"},
         )
         fig.add_hline(y=0, line_dash="dash", line_color="#EF4444")
-        fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
-        fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
+        fig.update_xaxes(tickprefix="₹", tickformat="~s", tickfont=dict(size=11))
+        fig.update_yaxes(tickprefix="₹", tickformat="~s", tickfont=dict(size=11))
         st.plotly_chart(fig_theme(fig), width="stretch")
-    st.download_button("Download model metrics (CSV)", metrics.to_csv(index=False).encode("utf-8"),
-                       "model_metrics.csv", "text/csv")
+    download_metrics_col, download_bundle_col = st.columns(2)
+    with download_metrics_col:
+        st.download_button(
+            "Download model metrics (CSV)",
+            metrics.to_csv(index=False).encode("utf-8"),
+            "model_metrics.csv",
+            "text/csv",
+            width="stretch",
+        )
+    with download_bundle_col:
+        cv_results = cv_state["results"] if cv_state is not None else None
+        st.download_button(
+            "Download all page output (PDF)",
+            cached_model_evaluation_pdf(metrics, diag, chosen_name, cv_results),
+            "model_evaluation_report.pdf",
+            "application/pdf",
+            help="Includes model metrics, diagnostic charts, and cross-validation results if available.",
+            width="stretch",
+        )
 
 elif page == "About Project":
     page_header(

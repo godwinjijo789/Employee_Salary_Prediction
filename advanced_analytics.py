@@ -365,7 +365,24 @@ def _plot_sample(records, limit=PLOT_SAMPLE_LIMIT):
     return records.sample(limit, random_state=RANDOM_STATE)
 
 
-def _profile_table(profile, money):
+def _dataframe_card(data, card_key, **kwargs):
+    with st.container(border=True, key=f"viz-advanced-{card_key}"):
+        st.dataframe(data, **kwargs)
+
+
+def _plot_card(fig, fig_theme, card_key):
+    with st.container(border=True, key=f"viz-advanced-{card_key}"):
+        themed_fig = fig_theme(fig)
+        themed_fig.update_layout(font_size=15, title_font_size=18)
+        st.plotly_chart(themed_fig, width="stretch")
+
+
+def _metric_card(column, card_key, label, value, **kwargs):
+    with column.container(border=True, key=f"viz-advanced-{card_key}"):
+        st.metric(label, value, border=False, **kwargs)
+
+
+def _profile_table(profile, money, card_key=None):
     formatted = profile.style.format({
         column: "{:.1f}"
         for column in profile.columns
@@ -376,7 +393,16 @@ def _profile_table(profile, money):
             "Average Salary": lambda value: money(value) if pd.notna(value) else "—",
             "Median Salary": lambda value: money(value) if pd.notna(value) else "—",
         })
-    st.dataframe(formatted, hide_index=True, width="stretch", alt="Employee cluster profiles")
+    if card_key:
+        _dataframe_card(
+            formatted,
+            card_key,
+            hide_index=True,
+            width="stretch",
+            alt="Employee cluster profiles",
+        )
+    else:
+        st.dataframe(formatted, hide_index=True, width="stretch", alt="Employee cluster profiles")
 
 
 def _render_cluster_explanations(profile, money):
@@ -398,7 +424,7 @@ def _render_cluster_explanations(profile, money):
         st.markdown(f"- **Cluster {int(row['Cluster'])}:** " + "; ".join(details) + ".")
 
 
-def _cluster_scatter(records, scores, labels, fig_theme, title):
+def _cluster_scatter(records, scores, labels, fig_theme, title, card_key):
     plot = records.copy().reset_index(drop=True)
     plot["PC1"] = scores[:, 0]
     plot["PC2"] = scores[:, 1]
@@ -424,7 +450,7 @@ def _cluster_scatter(records, scores, labels, fig_theme, title):
         labels={"PC1": "Principal component 1", "PC2": "Principal component 2"},
         title=title,
     )
-    st.plotly_chart(fig_theme(fig), width="stretch")
+    _plot_card(fig, fig_theme, card_key)
 
 
 def _render_kmeans(records, matrix, feature_names, fig_theme, money):
@@ -457,7 +483,7 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
             title="Elbow method · within-cluster inertia",
         )
         fig.add_vline(x=selected_k, line_dash="dash", line_color=COLORS[2])
-        st.plotly_chart(fig_theme(fig), width="stretch")
+        _plot_card(fig, fig_theme, "kmeans-elbow")
     with middle:
         silhouette_rows = elbow.dropna(subset=["Silhouette"])
         fig = px.line(
@@ -469,7 +495,7 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
             title="Silhouette score by cluster count",
         )
         fig.add_vline(x=selected_k, line_dash="dash", line_color=COLORS[2])
-        st.plotly_chart(fig_theme(fig), width="stretch")
+        _plot_card(fig, fig_theme, "kmeans-silhouette")
     with right:
         db_rows = elbow.dropna(subset=["Davies-Bouldin"])
         fig = px.line(
@@ -481,35 +507,39 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
             title="Davies–Bouldin index by cluster count · lower is better",
         )
         fig.add_vline(x=selected_k, line_dash="dash", line_color=COLORS[2])
-        st.plotly_chart(fig_theme(fig), width="stretch")
+        _plot_card(fig, fig_theme, "kmeans-davies-bouldin")
 
     sizes = result["Cluster"].value_counts().sort_index().rename_axis("Cluster").reset_index(
         name="Employees"
     )
     metric_cols = st.columns(4)
-    metric_cols[0].metric(
+    _metric_card(
+        metric_cols[0],
+        "kmeans-silhouette-metric",
         "Silhouette",
         f"{score:.3f}" if score is not None else "Unavailable",
         help="Higher values indicate better-separated groups.",
-        border=True,
     )
-    metric_cols[1].metric(
+    _metric_card(
+        metric_cols[1],
+        "kmeans-davies-bouldin-metric",
         "Davies–Bouldin",
         f"{db_score:.3f}" if db_score is not None else "Unavailable",
         help="Lower values indicate more distinct groups.",
-        border=True,
     )
-    metric_cols[2].metric(
+    _metric_card(
+        metric_cols[2],
+        "kmeans-stability-mean-metric",
         "Sampling stability · mean ARI",
         f"{stability_mean:.3f}" if stability_mean is not None else "Unavailable",
         help="Average agreement between three deterministic 80% samples.",
-        border=True,
     )
-    metric_cols[3].metric(
+    _metric_card(
+        metric_cols[3],
+        "kmeans-stability-min-metric",
         "Sampling stability · lowest ARI",
         f"{stability_min:.3f}" if stability_min is not None else "Unavailable",
         help="Lowest pairwise adjusted Rand agreement between the samples.",
-        border=True,
     )
     first, second = st.columns([1, 1.5])
     with first:
@@ -521,15 +551,16 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
             title="Cluster distribution",
             color_discrete_sequence=COLORS,
         )
-        st.plotly_chart(fig_theme(fig), width="stretch")
+        _plot_card(fig, fig_theme, "kmeans-distribution")
     with second:
         _cluster_scatter(
             result, scores, result["Cluster"].to_numpy(), fig_theme,
             "Employee groups projected onto the first two principal components",
+            "kmeans-scatter",
         )
     st.subheader("Cluster profiles")
     profiles = cluster_profiles(result, result["Cluster"])
-    _profile_table(profiles, money)
+    _profile_table(profiles, money, card_key="kmeans-profiles")
     _render_cluster_explanations(profiles, money)
     st.caption(
         "Salary is shown only as a profile outcome; clustering uses scaled age and experience "
@@ -541,8 +572,9 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
             index=feature_names,
             columns=[f"Cluster {index}" for index in range(selected_k)],
         ).rename_axis("Encoded feature")
-        st.dataframe(
+        _dataframe_card(
             centroid_table.style.format("{:.3f}"),
+            "kmeans-centroids",
             width="stretch",
             alt="K-Means cluster centroids in scaled feature space",
         )
@@ -577,20 +609,26 @@ def _render_hierarchical(records, matrix, fig_theme, money):
         sampled_scores = projection[sample_indices]
 
     left, right, third, fourth = st.columns(4)
-    left.metric("Employees in hierarchy", f"{len(sampled):,}", border=True)
-    right.metric("Silhouette score", f"{score:.3f}" if score is not None else "Unavailable",
-                 border=True)
-    third.metric(
+    _metric_card(left, "hierarchical-employee-count", "Employees in hierarchy", f"{len(sampled):,}")
+    _metric_card(
+        right,
+        "hierarchical-silhouette-metric",
+        "Silhouette score",
+        f"{score:.3f}" if score is not None else "Unavailable",
+    )
+    _metric_card(
+        third,
+        "hierarchical-davies-bouldin-metric",
         "Davies–Bouldin",
         f"{db_score:.3f}" if db_score is not None else "Unavailable",
         help="Lower values indicate more distinct groups.",
-        border=True,
     )
-    fourth.metric(
+    _metric_card(
+        fourth,
+        "hierarchical-agreement-metric",
         "Agreement with K-Means",
         f"{adjusted_rand_score(labels, km_labels):.3f}",
         help="Adjusted Rand index: 1 is identical grouping; values near 0 indicate chance-level agreement.",
-        border=True,
     )
 
     plot_col, tree_col = st.columns(2)
@@ -598,6 +636,7 @@ def _render_hierarchical(records, matrix, fig_theme, money):
         _cluster_scatter(
             sampled, sampled_scores, labels, fig_theme,
             f"Agglomerative groups · {method.title()} linkage",
+            "hierarchical-scatter",
         )
     with tree_col:
         diagram = dendrogram(tree, truncate_mode="lastp", p=30, no_plot=True)
@@ -613,7 +652,7 @@ def _render_hierarchical(records, matrix, fig_theme, money):
             ))
         fig.update_layout(title="Dendrogram · last 30 merged groups", xaxis_title="Sampled groups",
                           yaxis_title="Linkage distance")
-        st.plotly_chart(fig_theme(fig), width="stretch")
+        _plot_card(fig, fig_theme, "hierarchical-dendrogram")
 
     sizes = sampled["Cluster"].value_counts().sort_index().rename_axis(
         "Cluster"
@@ -627,10 +666,10 @@ def _render_hierarchical(records, matrix, fig_theme, money):
         title="Hierarchical cluster distribution",
         color_discrete_sequence=COLORS,
     )
-    st.plotly_chart(fig_theme(fig), width="stretch")
+    _plot_card(fig, fig_theme, "hierarchical-distribution")
     st.subheader("Employee profiles in the sample")
     profiles = cluster_profiles(sampled, labels)
-    _profile_table(profiles, money)
+    _profile_table(profiles, money, card_key="hierarchical-profiles")
     _render_cluster_explanations(profiles, money)
     if len(records) > len(sampled):
         st.caption(
@@ -671,27 +710,30 @@ def _render_dbscan(records, matrix, fig_theme, money):
     score = _silhouette(visible_matrix, visible_labels) if len(visible_labels) else None
     db_score = _davies_bouldin(visible_matrix, visible_labels) if len(visible_labels) else None
     metric_cols = st.columns(3)
-    metric_cols[0].metric("Dense groups", f"{n_clusters:,}", border=True)
-    metric_cols[1].metric("Noise points", f"{noise_count:,}", border=True)
-    metric_cols[2].metric("Noise share", f"{noise_percent:.1f}%", border=True)
+    _metric_card(metric_cols[0], "dbscan-dense-groups-metric", "Dense groups", f"{n_clusters:,}")
+    _metric_card(metric_cols[1], "dbscan-noise-points-metric", "Noise points", f"{noise_count:,}")
+    _metric_card(metric_cols[2], "dbscan-noise-share-metric", "Noise share", f"{noise_percent:.1f}%")
     evaluation_cols = st.columns(2)
-    evaluation_cols[0].metric(
+    _metric_card(
+        evaluation_cols[0],
+        "dbscan-silhouette-metric",
         "Silhouette · clustered points only",
         f"{score:.3f}" if score is not None else "Unavailable",
         help="Noise points are excluded from this silhouette calculation; higher is better.",
-        border=True,
     )
-    evaluation_cols[1].metric(
+    _metric_card(
+        evaluation_cols[1],
+        "dbscan-davies-bouldin-metric",
         "Davies–Bouldin · clustered points only",
         f"{db_score:.3f}" if db_score is not None else "Unavailable",
         help="Noise points are excluded from this index; lower is better.",
-        border=True,
     )
     chart_col, distribution_col = st.columns([1.5, 1])
     with chart_col:
         _cluster_scatter(
             result, scores, labels, fig_theme,
             "DBSCAN groups and noise projected onto principal components",
+            "dbscan-scatter",
         )
     with distribution_col:
         sizes = result["Cluster"].value_counts().sort_index().rename_axis(
@@ -702,7 +744,7 @@ def _render_dbscan(records, matrix, fig_theme, money):
         )
         fig = px.bar(sizes, x="Group", y="Employees", color="Group",
                      title="Group distribution", color_discrete_sequence=COLORS)
-        st.plotly_chart(fig_theme(fig), width="stretch")
+        _plot_card(fig, fig_theme, "dbscan-distribution")
     if n_clusters < 1:
         st.warning("These settings found no dense employee group. Try a larger EPS or a lower minimum sample count.")
     st.info(
@@ -713,13 +755,18 @@ def _render_dbscan(records, matrix, fig_theme, money):
         st.subheader("Dense-group employee profiles")
         members = result[result["Cluster"] != -1]
         profiles = cluster_profiles(members, members["Cluster"])
-        _profile_table(profiles, money)
+        _profile_table(profiles, money, card_key="dbscan-profiles")
         _render_cluster_explanations(profiles, money)
     noise = result[result["Cluster"] == -1]
     if not noise.empty:
         with st.expander(f"Review noise records ({len(noise):,})"):
-            st.dataframe(_record_view(noise).head(100), hide_index=True, width="stretch",
-                         alt="DBSCAN noise employee records")
+            _dataframe_card(
+                _record_view(noise).head(100),
+                "dbscan-noise-records",
+                hide_index=True,
+                width="stretch",
+                alt="DBSCAN noise employee records",
+            )
 
 
 def _render_pca(records, matrix, feature_names, fig_theme):
@@ -734,8 +781,12 @@ def _render_pca(records, matrix, feature_names, fig_theme):
         key="pca_variance_target",
     )
     required = int(np.searchsorted(cumulative, threshold, side="left") + 1)
-    st.metric(f"Components for {threshold:.0%} variance", f"{required} of {len(explained)}",
-              border=True)
+    _metric_card(
+        st,
+        "pca-variance-target-metric",
+        f"Components for {threshold:.0%} variance",
+        f"{required} of {len(explained)}",
+    )
     variance = pd.DataFrame({
         "Component": [f"PC{index}" for index in range(1, len(explained) + 1)],
         "Explained variance": explained,
@@ -759,7 +810,7 @@ def _render_pca(records, matrix, feature_names, fig_theme):
     fig.update_yaxes(title_text="Explained variance ratio", tickformat=".0%", secondary_y=False)
     fig.update_yaxes(title_text="Cumulative variance", tickformat=".0%", secondary_y=True)
     fig.update_layout(title="PCA scree plot")
-    st.plotly_chart(fig_theme(fig), width="stretch")
+    _plot_card(fig, fig_theme, "pca-scree")
 
     plot = records.copy().reset_index(drop=True)
     plot["PC1"] = scores[:, 0]
@@ -780,7 +831,7 @@ def _render_pca(records, matrix, feature_names, fig_theme):
         color_discrete_sequence=COLORS,
         title="Employee behavior in two dimensions",
     )
-    st.plotly_chart(fig_theme(fig), width="stretch")
+    _plot_card(fig, fig_theme, "pca-scatter")
 
     original_features = []
     for encoded_name in feature_names:
@@ -805,12 +856,13 @@ def _render_pca(records, matrix, feature_names, fig_theme):
             })
     st.subheader("Original features versus principal components")
     st.caption("Encoded category columns are grouped back to their original employee feature.")
-    st.dataframe(
+    _dataframe_card(
         pd.DataFrame(loading_rows).pivot(
             index="Original feature",
             columns="Principal component",
             values="Variance contribution",
         ).fillna(0).style.format("{:.3f}"),
+        "pca-loadings",
         width="stretch",
         alt="Principal component contributions grouped by original employee feature",
     )
@@ -825,12 +877,13 @@ def _render_anomalies(data, records, matrix, fig_theme):
     else:
         st.subheader("IQR · unusual individual values")
         st.caption("IQR flags are review prompts only. No employee rows are removed.")
-        st.dataframe(
+        _dataframe_card(
             summary.style.format({
                 "Lower boundary": "{:,.2f}",
                 "Upper boundary": "{:,.2f}",
                 "Flagged (%)": "{:.2f}%",
             }),
+            "anomaly-iqr-summary",
             hide_index=True,
             width="stretch",
             alt="IQR outlier boundaries and flagged counts",
@@ -848,11 +901,16 @@ def _render_anomalies(data, records, matrix, fig_theme):
             title="IQR review · age, experience, and salary",
             color_discrete_sequence=COLORS,
         )
-        st.plotly_chart(fig_theme(fig), width="stretch")
+        _plot_card(fig, fig_theme, "anomaly-iqr-boxplot")
         if not iqr_records.empty:
             with st.expander(f"Review IQR-flagged records ({len(iqr_records):,})"):
-                st.dataframe(_record_view(iqr_records).head(200), hide_index=True,
-                             width="stretch", alt="IQR-flagged employee records")
+                _dataframe_card(
+                    _record_view(iqr_records).head(200),
+                    "anomaly-iqr-records",
+                    hide_index=True,
+                    width="stretch",
+                    alt="IQR-flagged employee records",
+                )
 
     with st.expander("Compare with a Z-score rule"):
         threshold = st.slider(
@@ -868,20 +926,22 @@ def _render_anomalies(data, records, matrix, fig_theme):
         if zscore_summary.empty:
             st.info("No numeric age, experience, or salary values are available for Z-score analysis.")
         else:
-            st.dataframe(
+            _dataframe_card(
                 zscore_summary.style.format({
                     "Lower boundary": "{:,.2f}",
                     "Upper boundary": "{:,.2f}",
                     "Flagged (%)": "{:.2f}%",
                 }),
+                "anomaly-zscore-summary",
                 hide_index=True,
                 width="stretch",
                 alt="Z-score boundaries and flagged counts",
             )
             st.caption("Use Z-score flags as a comparison, not as ground truth; skewed fields are often better assessed with IQR.")
             if not zscore_records.empty:
-                st.dataframe(
+                _dataframe_card(
                     _record_view(zscore_records).head(100),
+                    "anomaly-zscore-records",
                     hide_index=True,
                     width="stretch",
                     alt="Z-score flagged employee records",
@@ -902,18 +962,18 @@ def _render_anomalies(data, records, matrix, fig_theme):
         isolation = fit_isolation_forest(records, matrix, contamination)
         lof = fit_local_outlier_factor(records, matrix, contamination)
     outlier_col, lof_col = st.columns(2)
-    with outlier_col:
-        st.metric(
-            "Isolation Forest flagged",
-            f"{(isolation['Status'] == 'Investigate').sum():,}",
-            border=True,
-        )
-    with lof_col:
-        st.metric(
-            "Local Outlier Factor flagged",
-            f"{(lof['Status'] == 'Investigate').sum():,}",
-            border=True,
-        )
+    _metric_card(
+        outlier_col,
+        "isolation-flagged-metric",
+        "Isolation Forest flagged",
+        f"{(isolation['Status'] == 'Investigate').sum():,}",
+    )
+    _metric_card(
+        lof_col,
+        "lof-flagged-metric",
+        "Local Outlier Factor flagged",
+        f"{(lof['Status'] == 'Investigate').sum():,}",
+    )
     choice = st.radio(
         "Records to inspect",
         ["Investigate", "Typical"],
@@ -927,8 +987,9 @@ def _render_anomalies(data, records, matrix, fig_theme):
         "The Isolation Forest score ranks unusual combinations of age, experience, department, "
         "education, and gender. Higher scores are more unusual."
     )
-    st.dataframe(
+    _dataframe_card(
         _record_view(chosen).head(100),
+        "anomaly-isolation-records",
         hide_index=True,
         width="stretch",
         alt=f"{choice} employee records ranked by Isolation Forest score",
@@ -961,11 +1022,12 @@ def _render_anomalies(data, records, matrix, fig_theme):
         color_discrete_sequence=COLORS,
         title="LOF comparison · unusual profiles highlighted",
     )
-    st.plotly_chart(fig_theme(fig), width="stretch")
-    st.dataframe(
+    _plot_card(fig, fig_theme, "anomaly-lof-scatter")
+    _dataframe_card(
         _record_view(lof[lof["Status"] == "Investigate"].sort_values(
             "Anomaly score", ascending=False
         )).head(100),
+        "anomaly-lof-records",
         hide_index=True,
         width="stretch",
         alt="Local Outlier Factor employee records flagged for investigation",
@@ -974,7 +1036,36 @@ def _render_anomalies(data, records, matrix, fig_theme):
 
 
 def render_advanced_analytics(data, fig_theme, money):
-    section = st.radio(
+    st.html("""
+    <style>
+    .st-key-advanced-analytics-content {
+        font-family: "Inter", sans-serif;
+        letter-spacing: .005em;
+    }
+    .st-key-advanced-analytics-content p,
+    .st-key-advanced-analytics-content li {
+        font-size: 1.12em;
+        line-height: 1.7;
+    }
+    .st-key-advanced-analytics-content .st-key-behavior-feature-note p {
+        font-size: .9em;
+        line-height: 1.5;
+    }
+    .st-key-advanced-analytics-content h2,
+    .st-key-advanced-analytics-content h3,
+    .st-key-advanced-analytics-content h4 {
+        font-family: "Inter", sans-serif;
+        font-weight: 650;
+        letter-spacing: -.02em;
+    }
+    </style>
+    """)
+    with st.container(key="advanced-analytics-content"):
+        _render_advanced_analytics_content(data, fig_theme, money)
+
+
+def _render_advanced_analytics_content(data, fig_theme, money):
+    section = st.segmented_control(
         "Advanced analysis",
         [
             "K-Means Analysis",
@@ -983,42 +1074,27 @@ def render_advanced_analytics(data, fig_theme, money):
             "PCA Analysis",
             "Anomaly Detection",
         ],
-        horizontal=True,
+        selection_mode="single",
+        default="K-Means Analysis",
         key="advanced_analysis_section",
+        help="Choose an analysis to view its employee results and visualizations.",
+        width="stretch",
+        wrap=True,
     )
-    st.caption("Behavior-based methods use Age, Experience, Department, Education, and Gender. Name, EmployeeID, and Salary are excluded from model inputs.")
+    with st.container(key="behavior-feature-note"):
+        st.caption("Behavior-based methods use Age, Experience, Department, Education, and Gender. Name, EmployeeID, and Salary are excluded from model inputs.")
     with st.spinner("Preparing employee behavior features..."):
         records, matrix, feature_names = prepare_behavior_features(data)
 
     if section == "K-Means Analysis":
-        st.markdown(
-            "K-Means repeatedly assigns employees to the nearest centroid and updates each group center. "
-            "The elbow shows when additional groups add diminishing returns; silhouette measures separation."
-        )
         _render_kmeans(records, matrix, feature_names, fig_theme, money)
     elif section == "Hierarchical Clustering":
-        st.markdown(
-            "Agglomerative clustering starts with individual employees and merges the closest groups. "
-            "Ward favors compact groups; complete, average, and single linkage use different pairwise distances."
-        )
         _render_hierarchical(records, matrix, fig_theme, money)
     elif section == "DBSCAN Analysis":
-        st.markdown(
-            "DBSCAN grows groups from dense neighborhoods and marks sparse points as noise (-1). "
-            "Unlike K-Means, it needs no preset cluster count and can find irregularly shaped groups."
-        )
         _render_dbscan(records, matrix, fig_theme, money)
     elif section == "PCA Analysis":
-        st.markdown(
-            "Principal Component Analysis rotates standardized features into a smaller set of directions "
-            "that retain most of the variation, making many employee attributes easier to inspect."
-        )
         _render_pca(records, matrix, feature_names, fig_theme)
     else:
-        st.markdown(
-            "IQR highlights extreme individual values; Isolation Forest and LOF flag unusual combinations "
-            "or local neighborhoods. Each result is a prompt for investigation, not a data-cleaning action."
-        )
         _render_anomalies(data, records, matrix, fig_theme)
 
 

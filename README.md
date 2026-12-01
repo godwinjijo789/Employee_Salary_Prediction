@@ -12,7 +12,7 @@ A Streamlit analytics dashboard for exploring employee salary data, comparing re
 - **Pattern:** K-Means (fixed at K=2), behavior-based groups, cluster counts and profiles, silhouette score, salary distributions, and 2D/3D views
 - **Advanced Unsupervised Learning Analytics:** K-Means elbow, silhouette, Davies–Bouldin, and sampling-stability checks; agglomerative clustering with Ward/complete/average/single linkage; DBSCAN; PCA; and IQR/Z-score/Isolation Forest/LOF anomaly review
 - **Employee Insights:** department headcount, education salary comparison, age/experience versus salary, salary distribution, cluster profiles, and calculated observations
-- **Model Evaluation:** holdout MAE, MSE, RMSE, R², optional cached k-fold cross-validation, actual-versus-predicted plot, and residual diagnostics
+- **Model Evaluation:** holdout MAE, MSE, RMSE, R², optional cached k-fold cross-validation, diagnostic charts, and downloadable PDF report
 - **Smart Insights:** data-derived department, education, experience, salary, and cluster comparisons
 - **About Project:** current-run metrics, workflow, and interpretation limits
 

@@ -20,6 +20,7 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.cluster import KMeans
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, silhouette_score
 from statistical_analysis import analyze_correlation, compare_salary_groups
+from advanced_analytics import render_advanced_analytics, render_employee_insights
 
 warnings.filterwarnings("ignore")
 
@@ -385,6 +386,8 @@ navigation_pages = [
     "Statistical Analysis",
     "Salary Predictor",
     "Pattern",
+    "Advanced Unsupervised Learning Analytics",
+    "Employee Insights",
     "Model Evaluation",
     "Smart Insights",
     "About Project",
@@ -396,6 +399,8 @@ navigation_labels = {
     "Statistical Analysis": ":material/analytics: Statistics",
     "Salary Predictor": ":material/payments: Salary Predictor",
     "Pattern": ":material/hub: Pattern",
+    "Advanced Unsupervised Learning Analytics": ":material/science: Advanced Analytics",
+    "Employee Insights": ":material/insights: Employee Insights",
     "Model Evaluation": ":material/monitoring: Models",
     "Smart Insights": ":material/lightbulb: Smart Insights",
     "About Project": ":material/menu_book: About",
@@ -465,8 +470,7 @@ data_fingerprint = str(int(pd.util.hash_pandas_object(df, index=True).sum()))
 with st.sidebar.expander("Model settings", expanded=False):
     test_fraction = st.slider("Test data (%)", 10, 40, 20, 5) / 100
     random_state = st.number_input("Random state", min_value=0, max_value=9999, value=42, step=1)
-    include_salary_cluster = st.checkbox("Include Salary in clustering", value=True,
-        help="When enabled, clustering uses salary as one of the input dimensions, as in your earlier experiment.")
+    st.caption("Employee behavior clustering excludes names, IDs, and salary.")
 cluster_k = 2
 
 if "analysis_signature" not in st.session_state:
@@ -474,7 +478,7 @@ if "analysis_signature" not in st.session_state:
 
 signature = (
     data_fingerprint, tuple(df.columns), test_fraction, cluster_k,
-    int(random_state), include_salary_cluster,
+    int(random_state),
 )
 if run_button or st.session_state.get("analysis_signature") != signature:
     try:
@@ -483,8 +487,8 @@ if run_button or st.session_state.get("analysis_signature") != signature:
             fitted, metrics, X_test, y_test, preds, modelling_df = train_regressors(
                 df, "Salary", features, test_fraction, int(random_state)
             )
-            cluster_features = features + (["Salary"] if include_salary_cluster else [])
-            cluster_source = df.dropna(subset=["Age", "Experience"]).copy()
+            cluster_features = features.copy()
+            cluster_source = df.copy()
             cluster_source = cluster_source.reset_index(drop=True)
             clustered, km, cluster_prep, sil = run_clustering(
                 cluster_source, cluster_features, cluster_k, int(random_state)
@@ -700,7 +704,7 @@ if page == "Dashboard":
                             zaxis_title="Monthly salary (₹)",
                         )
                     )
-                st.plotly_chart(fig_theme(fig), use_container_width=True)
+                st.plotly_chart(fig_theme(fig), width="stretch")
         with chart_columns[1]:
             with st.container(border=True, key="viz-dashboard-team-composition"):
                 st.markdown("**Team composition**")
@@ -726,7 +730,7 @@ if page == "Dashboard":
                     showarrow=False,
                     font=dict(size=16, color="#E8EEF8" if is_dark_mode() else "#26384A"),
                 )
-                st.plotly_chart(fig_theme(fig), use_container_width=True)
+                st.plotly_chart(fig_theme(fig), width="stretch")
     st.subheader("Model snapshot")
     snapshot = metrics.sort_values("MAE").copy()
     st.dataframe(
@@ -736,7 +740,7 @@ if page == "Dashboard":
             "RMSE": "₹{:,.2f}",
             "R² Score": "{:.5f}",
         }),
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
     )
     st.caption(
@@ -846,7 +850,7 @@ elif page == "Data Explorer":
                         labels={"Salary": "Monthly salary (₹)"},
                     )
                     fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
-                    st.plotly_chart(fig_theme(fig), use_container_width=True)
+                    st.plotly_chart(fig_theme(fig), width="stretch")
             with salary_box_col.container(border=True, key="viz-eda-salary-spread"):
                 st.markdown("**Salary spread and outliers**")
                 if salary_records.empty:
@@ -860,7 +864,7 @@ elif page == "Data Explorer":
                         labels={"Salary": "Monthly salary (₹)"},
                     )
                     fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-                    st.plotly_chart(fig_theme(fig), use_container_width=True)
+                    st.plotly_chart(fig_theme(fig), width="stretch")
 
             department_salary = (
                 salary_records.assign(
@@ -893,7 +897,7 @@ elif page == "Data Explorer":
                         labels={"Salary": "Monthly salary (₹)"},
                     )
                     fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
-                    st.plotly_chart(fig_theme(fig), use_container_width=True)
+                    st.plotly_chart(fig_theme(fig), width="stretch")
             with education_col.container(border=True, key="viz-eda-education-salary"):
                 st.markdown("**Salary by education level**")
                 education_salary = salary_records.assign(
@@ -912,7 +916,7 @@ elif page == "Data Explorer":
                         labels={"Salary": "Monthly salary (₹)"},
                     )
                     fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-                    st.plotly_chart(fig_theme(fig), use_container_width=True)
+                    st.plotly_chart(fig_theme(fig), width="stretch")
             with st.container(border=True, key="viz-eda-gender-salary"):
                 st.markdown("**Salary by gender**")
                 gender_salary = salary_records.assign(
@@ -931,7 +935,7 @@ elif page == "Data Explorer":
                         labels={"Salary": "Monthly salary (₹)"},
                     )
                     fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-                    st.plotly_chart(fig_theme(fig), use_container_width=True)
+                    st.plotly_chart(fig_theme(fig), width="stretch")
         with workforce_tab:
             age_salary_col, experience_salary_col = st.columns(2)
             with age_salary_col.container(border=True, key="viz-eda-age-salary"):
@@ -951,7 +955,7 @@ elif page == "Data Explorer":
                         labels={"Age": "Age (years)", "Salary": "Monthly salary (₹)"},
                     )
                     fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-                    st.plotly_chart(fig_theme(fig), use_container_width=True)
+                    st.plotly_chart(fig_theme(fig), width="stretch")
             with experience_salary_col.container(border=True, key="viz-eda-experience-salary"):
                 st.markdown("**Experience vs. salary**")
                 experience_salary = filtered.dropna(
@@ -974,7 +978,7 @@ elif page == "Data Explorer":
                         },
                     )
                     fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-                    st.plotly_chart(fig_theme(fig), use_container_width=True)
+                    st.plotly_chart(fig_theme(fig), width="stretch")
 
             density_col, department_count_col = st.columns(2)
             with density_col.container(border=True, key="viz-eda-age-experience-density"):
@@ -992,7 +996,7 @@ elif page == "Data Explorer":
                         color_continuous_scale=["#EDE9FE", "#7C3AED", "#312E81"],
                         labels={"Age": "Age (years)", "Experience": "Experience (years)"},
                     )
-                    st.plotly_chart(fig_theme(fig), use_container_width=True)
+                    st.plotly_chart(fig_theme(fig), width="stretch")
             with department_count_col.container(border=True, key="viz-eda-department-count"):
                 st.markdown("**Employees by department**")
                 department_counts = (
@@ -1010,7 +1014,7 @@ elif page == "Data Explorer":
                     labels={"Employees": "Employee records"},
                 )
                 fig.update_traces(textposition="outside", cliponaxis=False)
-                st.plotly_chart(fig_theme(fig), use_container_width=True)
+                st.plotly_chart(fig_theme(fig), width="stretch")
 
             with st.container(border=True, key="viz-eda-correlation"):
                 st.markdown("**Numeric feature correlation**")
@@ -1032,7 +1036,7 @@ elif page == "Data Explorer":
                     )
                     st.plotly_chart(
                         fig_theme(fig),
-                        use_container_width=True,
+                        width="stretch",
                     )
         with three_d_tab:
             st.markdown("**Rotate, zoom, and hover to inspect the salary landscape.**")
@@ -1069,7 +1073,7 @@ elif page == "Data Explorer":
                 )
                 st.plotly_chart(
                     fig_theme(fig),
-                    use_container_width=True,
+                    width="stretch",
                     key="viz-eda-salary-landscape",
                 )
 
@@ -1084,7 +1088,7 @@ elif page == "Data Explorer":
                 ).any(axis=1)
             ]
         st.caption(f"{len(table_df):,} matching records")
-        st.dataframe(table_df.head(500), use_container_width=True, hide_index=True)
+        st.dataframe(table_df.head(500), width="stretch", hide_index=True)
         st.download_button(
             "Download filtered data (CSV)",
             filtered.to_csv(index=False).encode("utf-8"),
@@ -1360,7 +1364,7 @@ elif page == "Preprocessing":
                 text_auto=".1f",
                 labels={"Missing (%)": "Missing values (%)"},
             )
-            st.plotly_chart(fig_theme(fig), use_container_width=True)
+            st.plotly_chart(fig_theme(fig), width="stretch")
         st.caption(f"Raw dataset completeness: {quality_score:.1f}%.")
     with duplicate_col.container(border=True, key="card-preprocessing-duplicates"):
         st.markdown("**Duplicate detection**")
@@ -1368,7 +1372,7 @@ elif page == "Preprocessing":
         st.write(
             "Duplicates are reported, not removed, to preserve the existing input and modeling behavior."
         )
-        st.dataframe(missing_by_column, use_container_width=True, hide_index=True)
+        st.dataframe(missing_by_column, width="stretch", hide_index=True)
 
     st.subheader("Numerical outlier review")
     outlier_rows = []
@@ -1399,7 +1403,7 @@ elif page == "Preprocessing":
                 "IQR lower bound": "{:,.2f}",
                 "IQR upper bound": "{:,.2f}",
             }),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
         st.caption("IQR flags use Q1 − 1.5×IQR and Q3 + 1.5×IQR; flagged records remain in the analysis.")
@@ -1414,7 +1418,7 @@ elif page == "Preprocessing":
             color_discrete_sequence=CHART_COLORS,
             labels={"Flagged values": "Values outside IQR bounds"},
         )
-        st.plotly_chart(fig_theme(fig), use_container_width=True)
+        st.plotly_chart(fig_theme(fig), width="stretch")
 
     st.subheader("Fitted feature transformations")
     categorical_pipeline = fitted_preprocessor.named_transformers_["cat"]
@@ -1439,10 +1443,10 @@ elif page == "Preprocessing":
         st.metric("Transformed feature matrix", f"{transformed_shape[0]:,} rows × {transformed_shape[1]:,} columns")
     with category_col.container(border=True, key="card-preprocessing-categories"):
         st.markdown("**One-hot categories learned from training data**")
-        st.dataframe(category_summary, use_container_width=True, hide_index=True)
+        st.dataframe(category_summary, width="stretch", hide_index=True)
 
     with st.expander("Preview original employee rows"):
-        st.dataframe(df.head(20), use_container_width=True, hide_index=True)
+        st.dataframe(df.head(20), width="stretch", hide_index=True)
 
 elif page == "Salary Predictor":
     page_header("Salary prediction")
@@ -1461,7 +1465,7 @@ elif page == "Salary Predictor":
             x4,x5 = st.columns(2)
             education = x4.selectbox("Education level", edu_opts)
             gender = x5.selectbox("Gender", gender_opts)
-            submitted = st.form_submit_button("Estimate salary", type="primary", use_container_width=True)
+            submitted = st.form_submit_button("Estimate salary", type="primary", width="stretch")
     if submitted:
         sample = pd.DataFrame([{
             "Age": age, "Experience": exp, "Department": department,
@@ -1481,7 +1485,7 @@ elif page == "Salary Predictor":
                     "Gender": gender,
                     "Model": selected_model,
                 }]),
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
             st.caption(
@@ -1505,7 +1509,7 @@ elif page == "Salary Predictor":
                 annotation_position="top",
             )
             fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
-            st.plotly_chart(fig_theme(fig), use_container_width=True)
+            st.plotly_chart(fig_theme(fig), width="stretch")
     st.subheader("Prediction reliability")
     chosen = metrics[metrics["Model"] == selected_model].iloc[0]
     with st.grid(3, min_column_width=220, gap="small"):
@@ -1533,7 +1537,7 @@ elif page == "Salary Predictor":
             labels={"MAE": "Mean absolute error (₹)"},
         )
         fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-        st.plotly_chart(fig_theme(fig), use_container_width=True)
+        st.plotly_chart(fig_theme(fig), width="stretch")
 
 elif page == "Pattern":
     page_header(
@@ -1562,8 +1566,6 @@ elif page == "Pattern":
         )
     if "Salary" not in st.session_state["cluster_features"]:
         st.info("Monthly salary is not an input to this clustering run; it is shown only for profile comparison.")
-    else:
-        st.caption("Monthly salary is included as a clustering input for this run.")
 
     sizes = (
         clustered["Cluster"].value_counts().sort_index()
@@ -1582,7 +1584,7 @@ elif page == "Pattern":
             color_discrete_sequence=CHART_COLORS,
         )
         fig.update_traces(textposition="inside", textinfo="label+value+percent")
-        st.plotly_chart(fig_theme(fig), use_container_width=True)
+        st.plotly_chart(fig_theme(fig), width="stretch")
     with map_col.container(border=True, key="viz-clusters-map"):
         st.markdown("**Employee map**")
         map_view = st.radio(
@@ -1626,7 +1628,7 @@ elif page == "Pattern":
                     yaxis_title="Experience (years)",
                     zaxis=dict(title="Monthly salary (₹)", tickprefix="₹", tickformat=",.0f"),
                 ))
-                st.plotly_chart(fig_theme(fig), use_container_width=True)
+                st.plotly_chart(fig_theme(fig), width="stretch")
         else:
             cluster_plot = cluster_plot.dropna(subset=["Age", "Experience"])
             if cluster_plot.empty:
@@ -1647,7 +1649,7 @@ elif page == "Pattern":
                         "Experience": "Experience (years)",
                     },
                 )
-                st.plotly_chart(fig_theme(fig), use_container_width=True)
+                st.plotly_chart(fig_theme(fig), width="stretch")
 
     profile = clustered.groupby("Cluster", dropna=False).agg(
         Employees=("Cluster", "size"),
@@ -1679,7 +1681,7 @@ elif page == "Pattern":
                 "Average salary": "₹{:,.0f}",
                 "Median salary": "₹{:,.0f}",
             }),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
     with salary_plot_col.container(border=True, key="viz-clusters-salary-profile"):
@@ -1702,7 +1704,7 @@ elif page == "Pattern":
                 labels={"Salary": "Monthly salary (₹)"},
             )
             fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-            st.plotly_chart(fig_theme(fig), use_container_width=True)
+            st.plotly_chart(fig_theme(fig), width="stretch")
     st.subheader("Observed cluster characteristics")
     category_descriptions = {
         "Department": "most common department",
@@ -1766,7 +1768,7 @@ elif page == "Pattern":
         )
         fig.update_layout(barnorm="percent")
         fig.update_yaxes(ticksuffix="%")
-        st.plotly_chart(fig_theme(fig), use_container_width=True)
+        st.plotly_chart(fig_theme(fig), width="stretch")
     with profile_distribution_col.container(border=True, key="viz-clusters-profile-distribution"):
         st.markdown("**Choose a profile distribution**")
         profile_metric = st.selectbox(
@@ -1801,13 +1803,27 @@ elif page == "Pattern":
             )
             if profile_metric == "Salary":
                 fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-            st.plotly_chart(fig_theme(fig), use_container_width=True)
+            st.plotly_chart(fig_theme(fig), width="stretch")
     st.download_button(
         "Download clustered dataset (CSV)",
         clustered.to_csv(index=False).encode("utf-8"),
         "employee_clusters.csv",
         "text/csv",
     )
+
+elif page == "Advanced Unsupervised Learning Analytics":
+    page_header(
+        "Advanced Unsupervised Learning Analytics",
+        "Explore employee groups, low-dimensional structure, dense neighborhoods, and records to investigate.",
+    )
+    render_advanced_analytics(df, fig_theme, money)
+
+elif page == "Employee Insights":
+    page_header(
+        "Employee insights",
+        "Explore workforce composition, salary relationships, and the measured characteristics of employee clusters.",
+    )
+    render_employee_insights(df, clustered, fig_theme, money)
 
 elif page == "Smart Insights":
     page_header(
@@ -1938,7 +1954,7 @@ elif page == "Smart Insights":
                 labels={"Salary": "Monthly salary (₹)"},
             )
             fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
-            st.plotly_chart(fig_theme(fig), use_container_width=True)
+            st.plotly_chart(fig_theme(fig), width="stretch")
     with education_chart_col.container(border=True, key="viz-insights-education-salary"):
         st.markdown("**Salary differences by education level**")
         education_summary = (
@@ -1964,7 +1980,7 @@ elif page == "Smart Insights":
                 labels={"Mean_salary": "Average monthly salary (₹)"},
             )
             fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
-            st.plotly_chart(fig_theme(fig), use_container_width=True)
+            st.plotly_chart(fig_theme(fig), width="stretch")
             high_education = education_summary.iloc[-1]
             low_education = education_summary.iloc[0]
             st.caption(
@@ -2017,7 +2033,7 @@ elif page == "Smart Insights":
         fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
         st.plotly_chart(
             fig_theme(fig),
-            use_container_width=True,
+            width="stretch",
             key="viz-insights-experience-salary",
         )
 
@@ -2038,7 +2054,7 @@ elif page == "Smart Insights":
                 "Mean_salary": "₹{:,.0f}",
                 "Median_salary": "₹{:,.0f}",
             }),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
         salary_cluster_summary = cluster_summary.dropna(subset=["Mean_salary"])
@@ -2076,7 +2092,7 @@ elif page == "Model Evaluation":
                 "RMSE (₹)": "₹{:,.2f}",
                 "R² Score": "{:.5f}",
             }),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
         best_evaluation = metrics.loc[metrics["MAE"].idxmin()]
@@ -2103,7 +2119,7 @@ elif page == "Model Evaluation":
             labels={"Error": "Error (₹)"},
         )
         fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-        st.plotly_chart(fig_theme(fig), use_container_width=True)
+        st.plotly_chart(fig_theme(fig), width="stretch")
     r2_col, diagnostics_col = st.columns([1, 1.35])
     with r2_col.container(border=True, key="viz-model-r2"):
         st.markdown("**R² compared with baseline**")
@@ -2119,7 +2135,7 @@ elif page == "Model Evaluation":
             labels={"R² Score": "R² score"},
         )
         fig.add_vline(x=0, line_dash="dash", line_color=CHART_COLORS[2], annotation_text="Mean-only baseline")
-        st.plotly_chart(fig_theme(fig), use_container_width=True)
+        st.plotly_chart(fig_theme(fig), width="stretch")
     with diagnostics_col.container(border=True, key="viz-model-diagnostics"):
         st.markdown("**Prediction diagnostics**")
         chosen_name = st.selectbox("Model to inspect", list(models.keys()))
@@ -2147,7 +2163,7 @@ elif page == "Model Evaluation":
         ))
         fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
         fig.update_yaxes(tickprefix="₹", tickformat=",.0f", scaleanchor="x", scaleratio=1)
-        st.plotly_chart(fig_theme(fig), use_container_width=True)
+        st.plotly_chart(fig_theme(fig), width="stretch")
     st.subheader("Residual diagnostics")
     diag["Residual"] = diag["Actual salary"] - diag["Predicted salary"]
     residual_col, spread_col = st.columns(2)
@@ -2162,7 +2178,7 @@ elif page == "Model Evaluation":
         )
         fig.add_vline(x=0, line_dash="dash", line_color="#EF4444")
         fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
-        st.plotly_chart(fig_theme(fig), use_container_width=True)
+        st.plotly_chart(fig_theme(fig), width="stretch")
     with spread_col.container(border=True, key="viz-model-residual-spread"):
         st.markdown("**Residuals vs. predicted salary**")
         fig = px.scatter(
@@ -2177,7 +2193,7 @@ elif page == "Model Evaluation":
         fig.add_hline(y=0, line_dash="dash", line_color="#EF4444")
         fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
         fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-        st.plotly_chart(fig_theme(fig), use_container_width=True)
+        st.plotly_chart(fig_theme(fig), width="stretch")
     st.download_button("Download model metrics (CSV)", metrics.to_csv(index=False).encode("utf-8"),
                        "model_metrics.csv", "text/csv")
 
@@ -2190,13 +2206,14 @@ elif page == "About Project":
         st.markdown("**Purpose**")
         st.write(
             "Explore salary distributions and workforce composition, compare salary "
-            "regressors, and investigate K-Means employee segments using the configured employee CSV."
+            "regressors, and investigate employee patterns using the configured employee CSV."
         )
         st.code(
             "Load CSV → Validate fields → Inspect data quality\n"
             "  ├─ Regression: Linear Regression / Decision Tree / Random Forest\n"
-            "  ├─ K-Means: default K=2, with actual cluster profiles and silhouette score\n"
-            "  └─ Insights: department, education, experience, and salary comparisons",
+            "  ├─ K-Means: behavior features, cluster profiles, and silhouette score\n"
+            "  ├─ Advanced: hierarchical, DBSCAN, PCA, and anomaly detection\n"
+            "  └─ Insights: department, education, age, experience, and salary comparisons",
             language="text",
         )
         st.write(
@@ -2225,7 +2242,7 @@ elif page == "About Project":
                 "RMSE": "₹{:,.2f}",
                 "R² Score": "{:.5f}",
             }),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
         negative_scores = metrics[metrics["R² Score"] < 0]

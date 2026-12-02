@@ -1806,40 +1806,7 @@ elif page == "Pattern":
                 )
                 st.plotly_chart(fig_theme(fig), width="stretch")
 
-    profile = clustered.groupby("Cluster", dropna=False).agg(
-        Employees=("Cluster", "size"),
-        Mean_age=("Age", "mean"),
-        Median_age=("Age", "median"),
-        Mean_experience=("Experience", "mean"),
-        Median_experience=("Experience", "median"),
-        Mean_salary=("Salary", "mean"),
-        Median_salary=("Salary", "median"),
-    ).reset_index()
-    profile_display = profile.rename(columns={
-        "Cluster": "Cluster label",
-        "Mean_age": "Average age",
-        "Median_age": "Median age",
-        "Mean_experience": "Average experience",
-        "Median_experience": "Median experience",
-        "Mean_salary": "Average salary",
-        "Median_salary": "Median salary",
-    })
-    st.subheader("Cluster profiles")
-    profile_table_col, salary_plot_col = st.columns([1.2, 1])
-    with profile_table_col.container(border=True, key="card-pattern-profile-table"):
-        st.dataframe(
-            profile_display.style.format({
-                "Average age": "{:.1f}",
-                "Median age": "{:.1f}",
-                "Average experience": "{:.1f}",
-                "Median experience": "{:.1f}",
-                "Average salary": "₹{:,.0f}",
-                "Median salary": "₹{:,.0f}",
-            }),
-            width="stretch",
-            hide_index=True,
-        )
-    with salary_plot_col.container(border=True, key="viz-clusters-salary-profile"):
+    with st.container(border=True, key="viz-clusters-salary-profile"):
         st.markdown("**Salary distribution by cluster**")
         salary_profile = clustered.dropna(subset=["Salary"]).copy()
         salary_profile["Cluster label"] = salary_profile["Cluster"].map(
@@ -1860,29 +1827,6 @@ elif page == "Pattern":
             )
             fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
             st.plotly_chart(fig_theme(fig), width="stretch")
-    st.subheader("Observed cluster characteristics")
-    category_descriptions = {
-        "Department": "most common department",
-        "Education": "most common education level",
-        "Gender": "most common gender",
-    }
-    with st.grid("auto", min_column_width=260, gap="medium"):
-        for _, row in profile.iterrows():
-            members = clustered[clustered["Cluster"] == row["Cluster"]]
-            characteristics = [f"{int(row['Employees']):,} employees"]
-            if pd.notna(row["Mean_age"]):
-                characteristics.append(f"Average age: {row['Mean_age']:.1f} years")
-            if pd.notna(row["Mean_experience"]):
-                characteristics.append(f"Average experience: {row['Mean_experience']:.1f} years")
-            if pd.notna(row["Mean_salary"]):
-                characteristics.append(f"Average salary: {money(row['Mean_salary'])}")
-            for column, description in category_descriptions.items():
-                common_values = members[column].dropna().astype(str).value_counts()
-                if not common_values.empty:
-                    characteristics.append(f"{description.capitalize()}: {common_values.index[0]}")
-            with st.container(border=True, key=f"card-pattern-profile-{int(row['Cluster'])}"):
-                st.markdown(f"**Cluster {int(row['Cluster'])}**")
-                st.caption(" · ".join(characteristics))
     composition_col, profile_distribution_col = st.columns([1.1, 1])
     with composition_col.container(border=True, key="viz-clusters-workforce-mix"):
         st.markdown("**Workforce mix by cluster**")
@@ -1964,7 +1908,7 @@ elif page == "Employee Insights":
     page_header(
         "Employee insights",
     )
-    render_employee_insights(df, clustered, fig_theme, money)
+    render_employee_insights(df, fig_theme, money)
 
 elif page == "Smart Insights":
     page_header(
@@ -2178,37 +2122,6 @@ elif page == "Smart Insights":
             key="viz-insights-experience-salary",
         )
 
-    cluster_summary = clustered.groupby("Cluster").agg(
-        Employees=("Cluster", "size"),
-        Mean_age=("Age", "mean"),
-        Mean_experience=("Experience", "mean"),
-        Mean_salary=("Salary", "mean"),
-        Median_salary=("Salary", "median"),
-    ).reset_index()
-    if cluster_summary.empty:
-        st.info("No cluster profiles are available.")
-    else:
-        st.dataframe(
-            cluster_summary.style.format({
-                "Mean_age": "{:.1f}",
-                "Mean_experience": "{:.1f}",
-                "Mean_salary": "₹{:,.0f}",
-                "Median_salary": "₹{:,.0f}",
-            }),
-            width="stretch",
-            hide_index=True,
-        )
-        salary_cluster_summary = cluster_summary.dropna(subset=["Mean_salary"])
-        if len(salary_cluster_summary) >= 2:
-            cluster_gap = (
-                salary_cluster_summary["Mean_salary"].max()
-                - salary_cluster_summary["Mean_salary"].min()
-            )
-            st.caption(
-                f"Observed mean salary gap between clusters: {money(cluster_gap)}. "
-                "Cluster numbers are arbitrary; interpret this alongside age, experience, and category mix."
-            )
-
 elif page == "Model Evaluation":
     page_header(
         "Model evaluation",
@@ -2415,7 +2328,7 @@ elif page == "About Project":
         st.code(
             "Load CSV → Validate fields → Inspect data quality\n"
             "  ├─ Regression: Linear Regression / Decision Tree / Random Forest\n"
-            "  ├─ K-Means: behavior features, cluster profiles, and silhouette score\n"
+            "  ├─ K-Means: behavior features, cluster counts, and silhouette score\n"
             "  ├─ Advanced: hierarchical, DBSCAN, PCA, and anomaly detection\n"
             "  └─ Insights: department, education, age, experience, and salary comparisons",
             language="text",
@@ -2427,7 +2340,7 @@ elif page == "About Project":
         )
         st.markdown(
             '<div class="insight-banner"><b>Explore:</b> Use the EDA filters to compare '
-            'groups, then inspect the model diagnostics and cluster profiles before drawing conclusions.</div>',
+            'groups, then inspect the model diagnostics and cluster visualizations before drawing conclusions.</div>',
             unsafe_allow_html=True,
         )
     with runtime_tab:

@@ -9,14 +9,14 @@ A Streamlit analytics dashboard for exploring employee salary data, comparing re
 - **Preprocessing:** actual missing-value, duplicate, and IQR outlier checks; fitted encoding details; training/test row counts
 - **Statistical Analysis:** Pearson/Spearman correlations, confidence intervals, Welch two-group salary tests, and Kruskal-Wallis comparisons for three or more groups
 - **Salary Predictor:** Linear Regression, Decision Tree, or Random Forest using the fitted preprocessing pipeline and original feature order
-- **Pattern:** K-Means (fixed at K=2), behavior-based groups, cluster counts and profiles, silhouette score, salary distributions, and 2D/3D views
+- **Pattern:** K-Means (fixed at K=2), behavior-based groups, cluster counts, silhouette score, salary distributions, and 2D/3D views
 - **Advanced Unsupervised Learning Analytics:** K-Means elbow, silhouette, Davies–Bouldin, and sampling-stability checks; agglomerative clustering with Ward/complete/average/single linkage; DBSCAN; PCA; and IQR/Z-score/Isolation Forest/LOF anomaly review
-- **Employee Insights:** department headcount, education salary comparison, age/experience versus salary, salary distribution, cluster profiles, and calculated observations
+- **Employee Insights:** department headcount, education salary comparison, age/experience versus salary, salary distribution, and calculated observations
 - **Model Evaluation:** holdout MAE, MSE, RMSE, R², optional cached k-fold cross-validation, diagnostic charts, and downloadable PDF report
-- **Smart Insights:** data-derived department, education, experience, salary, and cluster comparisons
+- **Smart Insights:** data-derived department, education, experience, and salary comparisons
 - **About Project:** current-run metrics, workflow, and interpretation limits
 
-The app reports results calculated from the configured employee CSV. It does not substitute sample values for missing data or label clusters as salary tiers without inspecting their measured profiles.
+The app reports results calculated from the configured employee CSV. It does not substitute sample values for missing data or treat behavior-based clusters as salary tiers.
 
 ## Required columns
 The employee CSV must contain these exact column names:
@@ -50,7 +50,7 @@ The bundled CSV also contains `EmployeeID` and `Name`; these are used for record
 8. To switch between light and dark appearance, open the top-right menu and choose **Light** or **Dark** under **Theme**.
 
 ## Data, models, and results
-The project includes `data\employee_salary_cleaned.csv` but does not include serialized trained model files. The app loads the CSV from the project directory; change `DEFAULT_DATASET_PATH` in `app.py` if you move it. Regression models and the existing K-Means analysis are fitted using the CSV and current settings. Advanced analysis results are cached for responsive interaction. Employee-behavior clustering uses scaled age and experience and encoded department, education, and gender; it excludes employee names, IDs, and salary. Salary is shown only in cluster profiles. Hierarchical clustering uses a deterministic sample because its pairwise distance calculation grows quadratically with row count.
+The project includes `data\employee_salary_cleaned.csv` but does not include serialized trained model files. The app loads the CSV from the project directory; change `DEFAULT_DATASET_PATH` in `app.py` if you move it. Regression models and the existing K-Means analysis are fitted using the CSV and current settings. Advanced analysis results are cached for responsive interaction. Employee-behavior clustering uses scaled age and experience and encoded department, education, and gender; it excludes employee names, IDs, and salary, though the dashboard may compare salary with the resulting group labels. Hierarchical clustering uses a deterministic sample because its pairwise distance calculation grows quadratically with row count.
 
 The regression preprocessing is fitted within each training pipeline: numeric features are median-imputed and standardized; features loaded as categorical are most-frequent-imputed and one-hot encoded. Rows without a numeric salary target are omitted from regression training. Missing feature values are handled by the fitted pipeline. Duplicate and anomaly-flagged records are shown for review but are not automatically removed. Anomaly review includes IQR and Z-score checks for age, experience, and salary, plus Isolation Forest and Local Outlier Factor on employee behavior features.
 

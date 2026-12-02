@@ -215,28 +215,6 @@ def fit_pca(matrix):
     return scores, model.explained_variance_ratio_, model.components_
 
 
-def cluster_profiles(records, labels):
-    profiled = records.copy().reset_index(drop=True)
-    profiled["Cluster"] = np.asarray(labels)
-    rows = []
-    for cluster, members in profiled.groupby("Cluster", sort=True, observed=True):
-        row = {"Cluster": int(cluster), "Employees": len(members)}
-        for column in ("Age", "Experience", "Salary"):
-            if column in members:
-                values = pd.to_numeric(members[column], errors="coerce")
-                row[f"Average {column}"] = values.mean()
-                if column == "Salary":
-                    row["Median Salary"] = values.median()
-        for column in CATEGORICAL_BEHAVIOR_FEATURES:
-            if column in members:
-                values = members[column].dropna().astype(str)
-                row[f"Most common {column}"] = (
-                    values.mode().iloc[0] if not values.empty else "Missing"
-                )
-        rows.append(row)
-    return pd.DataFrame(rows)
-
-
 def detect_iqr_outliers(data):
     rows = []
     flags = pd.DataFrame(False, index=data.index, columns=ANOMALY_NUMERIC_FEATURES)
@@ -384,48 +362,6 @@ def _metric_card(column, card_key, label, value, **kwargs):
         st.metric(label, value, border=False, **kwargs)
 
 
-def _profile_table(profile, money, card_key=None):
-    formatted = profile.style.format({
-        column: "{:.1f}"
-        for column in profile.columns
-        if column.startswith("Average ") and column != "Average Salary"
-    })
-    if "Average Salary" in profile:
-        formatted = formatted.format({
-            "Average Salary": lambda value: money(value) if pd.notna(value) else "—",
-            "Median Salary": lambda value: money(value) if pd.notna(value) else "—",
-        })
-    if card_key:
-        _dataframe_card(
-            formatted,
-            card_key,
-            hide_index=True,
-            width="stretch",
-            alt="Employee cluster profiles",
-        )
-    else:
-        st.dataframe(formatted, hide_index=True, width="stretch", alt="Employee cluster profiles")
-
-
-def _render_cluster_explanations(profile, money):
-    st.markdown("**What these groups look like**")
-    for _, row in profile.iterrows():
-        details = [f"{int(row['Employees']):,} employees"]
-        for column, label in (
-            ("Average Age", "average age"),
-            ("Average Experience", "average experience"),
-        ):
-            if column in row and pd.notna(row[column]):
-                details.append(f"{label} {row[column]:.1f} years")
-        for column in CATEGORICAL_BEHAVIOR_FEATURES:
-            profile_column = f"Most common {column}"
-            if profile_column in row and pd.notna(row[profile_column]):
-                details.append(f"most commonly {str(row[profile_column])} for {column.lower()}")
-        if "Average Salary" in row and pd.notna(row["Average Salary"]):
-            details.append(f"observed average salary {money(row['Average Salary'])}")
-        st.caption(f"- **Cluster {int(row['Cluster'])}:** " + "; ".join(details) + ".")
-
-
 def _cluster_scatter(records, scores, labels, fig_theme, title, card_key):
     plot = records.copy().reset_index(drop=True)
     plot["PC1"] = scores[:, 0]
@@ -455,7 +391,7 @@ def _cluster_scatter(records, scores, labels, fig_theme, title, card_key):
     _plot_card(fig, fig_theme, card_key)
 
 
-def _render_kmeans(records, matrix, feature_names, fig_theme, money):
+def _render_kmeans(records, matrix, fig_theme, money):
     if len(matrix) < 3:
         st.info("At least three usable employee records are needed for K-Means.")
         return
@@ -470,7 +406,7 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
     )
     with st.spinner("Calculating the elbow curve and employee clusters..."):
         elbow = kmeans_elbow(matrix)
-        result, centers, score, db_score = fit_kmeans(records, matrix, selected_k)
+        result, _, score, db_score = fit_kmeans(records, matrix, selected_k)
         stability_mean, stability_min = kmeans_sampling_stability(matrix, selected_k)
         scores, _, _ = fit_pca(matrix)
 
@@ -560,24 +496,6 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
             "Employee groups projected onto the first two principal components",
             "kmeans-scatter",
         )
-    st.subheader("Cluster profiles")
-    profiles = cluster_profiles(result, result["Cluster"])
-    _profile_table(profiles, money, card_key="kmeans-profiles")
-    _render_cluster_explanations(profiles, money)
-    with st.expander("Centroids in the scaled / encoded feature space"):
-        centroid_table = pd.DataFrame(
-            centers.T,
-            index=feature_names,
-            columns=[f"Cluster {index}" for index in range(selected_k)],
-        ).rename_axis("Encoded feature")
-        _dataframe_card(
-            centroid_table.style.format("{:.3f}"),
-            "kmeans-centroids",
-            width="stretch",
-            alt="K-Means cluster centroids in scaled feature space",
-        )
-
-
 def _render_hierarchical(records, matrix, fig_theme, money):
     if len(matrix) < 4:
         st.info("At least four usable employee records are needed for hierarchical clustering.")
@@ -665,17 +583,6 @@ def _render_hierarchical(records, matrix, fig_theme, money):
         color_discrete_sequence=COLORS,
     )
     _plot_card(fig, fig_theme, "hierarchical-distribution")
-    st.subheader("Employee profiles in the sample")
-    profiles = cluster_profiles(sampled, labels)
-    _profile_table(profiles, money, card_key="hierarchical-profiles")
-    _render_cluster_explanations(profiles, money)
-    if len(records) > len(sampled):
-        st.caption(
-            f"Hierarchical clustering and its dendrogram use a reproducible {len(sampled):,}-employee "
-            f"sample of {len(records):,} usable rows to keep the quadratic-distance calculation responsive."
-        )
-
-
 def _render_dbscan(records, matrix, fig_theme, money):
     left, right = st.columns(2)
     eps = left.slider(
@@ -749,12 +656,6 @@ def _render_dbscan(records, matrix, fig_theme, money):
         "Unlike K-Means, DBSCAN does not require a preset number of groups and can mark isolated "
         "records as noise. Its results depend on the neighborhood radius and minimum density."
     )
-    if n_clusters:
-        st.subheader("Dense-group employee profiles")
-        members = result[result["Cluster"] != -1]
-        profiles = cluster_profiles(members, members["Cluster"])
-        _profile_table(profiles, money, card_key="dbscan-profiles")
-        _render_cluster_explanations(profiles, money)
     noise = result[result["Cluster"] == -1]
     if not noise.empty:
         with st.expander(f"Review noise records ({len(noise):,})"):
@@ -1083,7 +984,7 @@ def _render_advanced_analytics_content(data, fig_theme, money):
         records, matrix, feature_names = prepare_behavior_features(data)
 
     if section == "K-Means Analysis":
-        _render_kmeans(records, matrix, feature_names, fig_theme, money)
+        _render_kmeans(records, matrix, fig_theme, money)
     elif section == "Hierarchical Clustering":
         _render_hierarchical(records, matrix, fig_theme, money)
     elif section == "DBSCAN Analysis":
@@ -1094,7 +995,7 @@ def _render_advanced_analytics_content(data, fig_theme, money):
         _render_anomalies(data, records, matrix, fig_theme)
 
 
-def render_employee_insights(data, clustered, fig_theme, money):
+def render_employee_insights(data, fig_theme, money):
     department_counts = (
         data.assign(Department=data["Department"].fillna("Missing").astype(str))
         .groupby("Department", observed=True)
@@ -1203,26 +1104,16 @@ def render_employee_insights(data, clustered, fig_theme, money):
             fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
             st.plotly_chart(fig_theme(fig), width="stretch")
 
-    salary_col, cluster_col = st.columns(2)
-    with salary_col:
-        with st.container(border=True, key="viz-employee-insights-salary-distribution"):
-            if valid_salary.empty:
-                st.info("No numeric salaries are available for a distribution.")
-            else:
-                fig = px.histogram(
-                    data.dropna(subset=["Salary"]),
-                    x="Salary",
-                    nbins=35,
-                    marginal="box",
-                    title="Monthly salary distribution",
-                )
-                fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
-                st.plotly_chart(fig_theme(fig), width="stretch")
-    with cluster_col:
-        with st.container(border=True, key="viz-employee-insights-clusters"):
-            if clustered.empty:
-                st.info("No K-Means cluster profiles are available.")
-            else:
-                st.markdown("**K-Means employee characteristics**")
-                _profile_table(cluster_profiles(clustered, clustered["Cluster"]), money)
-                st.caption("Salary is compared after clustering; it is not used to form these groups.")
+    with st.container(border=True, key="viz-employee-insights-salary-distribution"):
+        if valid_salary.empty:
+            st.info("No numeric salaries are available for a distribution.")
+        else:
+            fig = px.histogram(
+                data.dropna(subset=["Salary"]),
+                x="Salary",
+                nbins=35,
+                marginal="box",
+                title="Monthly salary distribution",
+            )
+            fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
+            st.plotly_chart(fig_theme(fig), width="stretch")

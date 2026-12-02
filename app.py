@@ -39,9 +39,6 @@ px.defaults.color_discrete_sequence = CHART_COLORS
 
 st.markdown("""
 <style>
-    body {
-        zoom: 0.9;
-    }
     .sidebar-brand {
         display: flex;
         align-items: center;
@@ -87,7 +84,7 @@ st.markdown("""
     .sidebar-section-label {
         margin: .85rem .25rem .35rem;
         color: #94A3B8;
-        font-size: .64rem;
+        font-size: .68rem;
         font-weight: 800;
         letter-spacing: .12em;
         text-transform: uppercase;
@@ -138,12 +135,29 @@ st.markdown("""
         line-height: 1.6;
         opacity: .72;
     }
+    .stApp p,
+    .stApp li {
+        font-size: .8em;
+    }
+    .stApp p > strong:only-child {
+        font-size: 1.1em;
+    }
+    [class*="st-key-sidebar_navigation_"] p {
+        font-size: .9rem;
+    }
+    .stApp [data-testid="stMetricLabel"] p {
+        font-size: .85rem;
+    }
+    .stApp [data-testid="stMetricValue"] {
+        zoom: 1.03;
+    }
     hr {
         margin: .5rem 0 !important;
     }
     .insight-banner {
         margin: .75rem 0;
         padding: .9rem 1rem;
+        font-size: .8em;
         border-left: 4px solid #7C3AED;
         border-radius: 0 12px 12px 0;
         background: linear-gradient(90deg, rgba(124,58,237,.1), rgba(6,182,212,.05));
@@ -397,13 +411,58 @@ def fig_theme(fig, title=None):
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         colorway=CHART_COLORS,
-        margin=dict(l=15, r=15, t=55 if title else 20, b=15),
-        font=dict(family="Inter, sans-serif", size=14, color="#E8EEF8" if dark_mode else "#26384A"),
+        margin=dict(l=72, r=52, t=48, b=96),
+        font=dict(family="Inter, sans-serif", size=12, color="#E8EEF8" if dark_mode else "#26384A"),
+        title_font_size=15,
         legend_title_text="",
+        legend_font_size=10,
         hoverlabel=dict(bgcolor="#16243A" if dark_mode else "#FFFFFF", font_color="#E8EEF8" if dark_mode else "#172033"),
     )
-    fig.update_xaxes(gridcolor=grid_color, zerolinecolor=grid_color, automargin=True)
-    fig.update_yaxes(gridcolor=grid_color, zerolinecolor=grid_color, automargin=True)
+    fig.update_xaxes(
+        gridcolor=grid_color,
+        zerolinecolor=grid_color,
+        automargin=True,
+        side="bottom",
+        ticks="outside",
+        ticklabelposition="outside",
+        ticklabelstandoff=6,
+        tickfont=dict(size=10),
+        title_font=dict(size=11),
+        title_standoff=60,
+    )
+    fig.update_yaxes(
+        gridcolor=grid_color,
+        zerolinecolor=grid_color,
+        automargin=True,
+        ticks="outside",
+        ticklabelposition="outside",
+        ticklabelstandoff=6,
+        tickfont=dict(size=10),
+        title_font=dict(size=11),
+        title_standoff=22,
+    )
+    fig.for_each_yaxis(
+        lambda axis: axis.update(side="right" if axis.overlaying else "left")
+    )
+    fig.for_each_scene(
+        lambda scene: scene.update(
+            xaxis=dict(ticks="outside", tickfont=dict(size=10), title_font=dict(size=11)),
+            yaxis=dict(ticks="outside", tickfont=dict(size=10), title_font=dict(size=11)),
+            zaxis=dict(ticks="outside", tickfont=dict(size=10), title_font=dict(size=11)),
+        )
+    )
+    for trace in fig.data:
+        values = getattr(trace, "x", None)
+        if values is None:
+            continue
+        try:
+            labels = list(values)
+        except TypeError:
+            continue
+        if labels and all(isinstance(value, (str, np.str_)) for value in labels):
+            if len(set(labels)) > 4 or max(map(len, labels)) > 12:
+                fig.update_xaxes(tickangle=-30)
+                break
     return fig
 
 def page_header(title, description=None):
@@ -745,13 +804,11 @@ if page == "Dashboard":
                             x=overview_salary.mean(),
                             line_dash="dash",
                             line_color=CHART_COLORS[1],
-                            annotation_text="Mean",
                         )
                         fig.add_vline(
                             x=overview_salary.median(),
                             line_dash="dot",
                             line_color=CHART_COLORS[2],
-                            annotation_text="Median",
                         )
                     fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
                 elif salary_view == "By department":
@@ -791,7 +848,6 @@ if page == "Dashboard":
                     )
                     if len(plot_df) > 5000:
                         plot_df = plot_df.sample(5000, random_state=42)
-                        st.caption("Showing a deterministic 5,000-record sample for responsive 3D rendering.")
                     fig = px.scatter_3d(
                         plot_df,
                         x="Age",
@@ -815,6 +871,11 @@ if page == "Dashboard":
                         )
                     )
                 st.plotly_chart(fig_theme(fig), width="stretch")
+                if salary_view == "Salary distribution" and not overview_salary.empty:
+                    st.caption(
+                        f"Dashed line: mean {money(overview_salary.mean())} · "
+                        f"dotted line: median {money(overview_salary.median())}."
+                    )
         with chart_columns[1]:
             with st.container(border=True, key="viz-dashboard-team-composition"):
                 st.markdown("**Team composition**")
@@ -1155,7 +1216,6 @@ elif page == "Data Explorer":
             )
             if len(plot_3d) > 5000:
                 plot_3d = plot_3d.sample(5000, random_state=42)
-                st.caption("Showing a deterministic 5,000-record sample for responsive 3D rendering.")
             if plot_3d.empty:
                 st.info("At least one complete age, experience, and salary record is needed for this view.")
             else:
@@ -1397,11 +1457,6 @@ elif page == "Statistical Analysis":
                         "The test found evidence that salary distributions differ across "
                         "at least some groups. It does not identify which pairs differ."
                     )
-            else:
-                st.info(
-                    "The test did not detect a statistically significant salary difference "
-                    "at the selected confidence level."
-                )
             if (
                 group_test.mean_difference is not None
                 and group_test.difference_confidence_interval is not None
@@ -1615,11 +1670,10 @@ elif page == "Salary Predictor":
                 line_width=3,
                 line_dash="dash",
                 line_color=CHART_COLORS[4],
-                annotation_text="Prediction",
-                annotation_position="top",
             )
             fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
             st.plotly_chart(fig_theme(fig), width="stretch")
+            st.caption(f"Dashed line marks the prediction: {money(value)}.")
     st.subheader("Prediction reliability")
     chosen = metrics[metrics["Model"] == selected_model].iloc[0]
     with st.grid(3, min_column_width=220, gap="small"):
@@ -1669,14 +1723,6 @@ elif page == "Pattern":
         with st.container(key="card-pattern-cluster-count"):
             st.metric("Clusters", f"{cluster_count:,}", border=True)
     st.divider()
-    if sil is not None and sil < 0.25:
-        st.warning(
-            "The silhouette score suggests weak separation. Treat these groups as exploratory "
-            "patterns rather than naturally distinct employee categories."
-        )
-    if "Salary" not in st.session_state["cluster_features"]:
-        st.info("Monthly salary is not an input to this clustering run; it is shown only for profile comparison.")
-
     sizes = (
         clustered["Cluster"].value_counts().sort_index()
         .rename_axis("Cluster").reset_index(name="Employees")
@@ -1713,7 +1759,6 @@ elif page == "Pattern":
             )
             if len(cluster_plot) > 5000:
                 cluster_plot = cluster_plot.sample(5000, random_state=42)
-                st.caption("Showing a deterministic 5,000-record sample for responsive 3D rendering.")
             if cluster_plot.empty:
                 st.info("No complete age, experience, and salary records are available for the 3D map.")
             else:
@@ -1838,18 +1883,6 @@ elif page == "Pattern":
             with st.container(border=True, key=f"card-pattern-profile-{int(row['Cluster'])}"):
                 st.markdown(f"**Cluster {int(row['Cluster'])}**")
                 st.caption(" · ".join(characteristics))
-    salary_means = profile.dropna(subset=["Mean_salary"])
-    if len(salary_means) >= 2:
-        high_cluster = int(salary_means.loc[salary_means["Mean_salary"].idxmax(), "Cluster"])
-        low_cluster = int(salary_means.loc[salary_means["Mean_salary"].idxmin(), "Cluster"])
-        salary_gap = float(
-            salary_means["Mean_salary"].max() - salary_means["Mean_salary"].min()
-        )
-        st.info(
-            f"In this run, Cluster {high_cluster} has the higher observed mean salary by "
-            f"{money(salary_gap)}. Cluster labels are arbitrary and the groups should not "
-            "be described as salary tiers without considering the full profile."
-        )
     composition_col, profile_distribution_col = st.columns([1.1, 1])
     with composition_col.container(border=True, key="viz-clusters-workforce-mix"):
         st.markdown("**Workforce mix by cluster**")
@@ -1930,7 +1963,6 @@ elif page == "Advanced Unsupervised Learning Analytics":
 elif page == "Employee Insights":
     page_header(
         "Employee insights",
-        "Explore workforce composition, salary relationships, and the measured characteristics of employee clusters.",
     )
     render_employee_insights(df, clustered, fig_theme, money)
 
@@ -2180,7 +2212,6 @@ elif page == "Smart Insights":
 elif page == "Model Evaluation":
     page_header(
         "Model evaluation",
-        "Compare held-out prediction errors and inspect how each model's estimates behave.",
     )
     st.caption(
         "Lower MAE/RMSE is better. R² near 1 is better; negative R² is worse than the mean baseline."
@@ -2289,8 +2320,9 @@ elif page == "Model Evaluation":
             text_auto=".5f",
             labels={"R² Score": "R² score"},
         )
-        fig.add_vline(x=0, line_dash="dash", line_color=CHART_COLORS[2], annotation_text="Mean-only baseline")
+        fig.add_vline(x=0, line_dash="dash", line_color=CHART_COLORS[2])
         st.plotly_chart(fig_theme(fig), width="stretch")
+        st.caption("Dashed vertical line marks the mean-only baseline at R² = 0.")
     with diagnostics_col.container(border=True, key="viz-model-diagnostics"):
         st.markdown("**Prediction diagnostics**")
         chosen_name = st.selectbox("Model to inspect", list(models.keys()))

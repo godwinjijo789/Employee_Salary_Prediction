@@ -373,7 +373,9 @@ def _dataframe_card(data, card_key, **kwargs):
 def _plot_card(fig, fig_theme, card_key):
     with st.container(border=True, key=f"viz-advanced-{card_key}"):
         themed_fig = fig_theme(fig)
-        themed_fig.update_layout(font_size=15, title_font_size=18)
+        themed_fig.update_layout(font_size=12, title_font_size=15)
+        themed_fig.update_xaxes(tickfont=dict(size=10), title_font=dict(size=11))
+        themed_fig.update_yaxes(tickfont=dict(size=10), title_font=dict(size=11))
         st.plotly_chart(themed_fig, width="stretch")
 
 
@@ -421,7 +423,7 @@ def _render_cluster_explanations(profile, money):
                 details.append(f"most commonly {str(row[profile_column])} for {column.lower()}")
         if "Average Salary" in row and pd.notna(row["Average Salary"]):
             details.append(f"observed average salary {money(row['Average Salary'])}")
-        st.markdown(f"- **Cluster {int(row['Cluster'])}:** " + "; ".join(details) + ".")
+        st.caption(f"- **Cluster {int(row['Cluster'])}:** " + "; ".join(details) + ".")
 
 
 def _cluster_scatter(records, scores, labels, fig_theme, title, card_key):
@@ -472,19 +474,19 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
         stability_mean, stability_min = kmeans_sampling_stability(matrix, selected_k)
         scores, _, _ = fit_pca(matrix)
 
-    left, middle, right = st.columns(3)
-    with left:
+    chart_grid = st.grid("auto", min_column_width=320, gap="small")
+    with chart_grid.cell():
         fig = px.line(
             elbow,
             x="Clusters",
             y="Inertia",
             markers=True,
             color_discrete_sequence=[COLORS[0]],
-            title="Elbow method · within-cluster inertia",
+            title="Elbow method · inertia",
         )
         fig.add_vline(x=selected_k, line_dash="dash", line_color=COLORS[2])
         _plot_card(fig, fig_theme, "kmeans-elbow")
-    with middle:
+    with chart_grid.cell():
         silhouette_rows = elbow.dropna(subset=["Silhouette"])
         fig = px.line(
             silhouette_rows,
@@ -492,11 +494,11 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
             y="Silhouette",
             markers=True,
             color_discrete_sequence=[COLORS[1]],
-            title="Silhouette score by cluster count",
+            title="Silhouette by cluster count",
         )
         fig.add_vline(x=selected_k, line_dash="dash", line_color=COLORS[2])
         _plot_card(fig, fig_theme, "kmeans-silhouette")
-    with right:
+    with chart_grid.cell():
         db_rows = elbow.dropna(subset=["Davies-Bouldin"])
         fig = px.line(
             db_rows,
@@ -504,7 +506,7 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
             y="Davies-Bouldin",
             markers=True,
             color_discrete_sequence=[COLORS[3]],
-            title="Davies–Bouldin index by cluster count · lower is better",
+            title="Davies–Bouldin by cluster count",
         )
         fig.add_vline(x=selected_k, line_dash="dash", line_color=COLORS[2])
         _plot_card(fig, fig_theme, "kmeans-davies-bouldin")
@@ -562,10 +564,6 @@ def _render_kmeans(records, matrix, feature_names, fig_theme, money):
     profiles = cluster_profiles(result, result["Cluster"])
     _profile_table(profiles, money, card_key="kmeans-profiles")
     _render_cluster_explanations(profiles, money)
-    st.caption(
-        "Salary is shown only as a profile outcome; clustering uses scaled age and experience "
-        "plus one-hot encoded department, education, and gender. Employee names and IDs are excluded."
-    )
     with st.expander("Centroids in the scaled / encoded feature space"):
         centroid_table = pd.DataFrame(
             centers.T,
@@ -1032,8 +1030,6 @@ def _render_anomalies(data, records, matrix, fig_theme):
         width="stretch",
         alt="Local Outlier Factor employee records flagged for investigation",
     )
-    st.warning("All anomaly labels are for human review; the dashboard never deletes or alters employee records.")
-
 
 def render_advanced_analytics(data, fig_theme, money):
     st.html("""
@@ -1044,11 +1040,11 @@ def render_advanced_analytics(data, fig_theme, money):
     }
     .st-key-advanced-analytics-content p,
     .st-key-advanced-analytics-content li {
-        font-size: 1.12em;
+        font-size: .8em;
         line-height: 1.7;
     }
     .st-key-advanced-analytics-content .st-key-behavior-feature-note p {
-        font-size: .9em;
+        font-size: .8em;
         line-height: 1.5;
     }
     .st-key-advanced-analytics-content h2,
@@ -1099,10 +1095,6 @@ def _render_advanced_analytics_content(data, fig_theme, money):
 
 
 def render_employee_insights(data, clustered, fig_theme, money):
-    st.markdown(
-        "Explore workforce composition and salary relationships. All observations below are computed "
-        "from the configured employee dataset; associations are descriptive, not causal."
-    )
     department_counts = (
         data.assign(Department=data["Department"].fillna("Missing").astype(str))
         .groupby("Department", observed=True)
@@ -1145,85 +1137,92 @@ def render_employee_insights(data, clustered, fig_theme, money):
                     f"(r = {correlation:.2f}, {len(relation):,} complete records)."
                 )
     if insights:
-        st.subheader("Observations from this dataset")
-        for insight in insights:
-            st.markdown(f"- {insight}")
+        with st.container(border=True, key="card-employee-insights-observations"):
+            st.subheader("Observations from this dataset")
+            for insight in insights:
+                st.caption(f"- {insight}")
 
     department_col, education_col = st.columns(2)
     with department_col:
-        fig = px.bar(
-            department_counts,
-            x="Employees",
-            y="Department",
-            orientation="h",
-            color="Employees",
-            color_continuous_scale=["#DDD6FE", "#7C3AED"],
-            title="Department-wise employee distribution",
-        )
-        st.plotly_chart(fig_theme(fig), width="stretch")
+        with st.container(border=True, key="viz-employee-insights-department"):
+            fig = px.bar(
+                department_counts,
+                x="Employees",
+                y="Department",
+                orientation="h",
+                color="Employees",
+                color_continuous_scale=["#DDD6FE", "#7C3AED"],
+                title="Department-wise employee distribution",
+            )
+            st.plotly_chart(fig_theme(fig), width="stretch")
     with education_col:
-        if education_salary.empty:
-            st.info("No numeric salaries are available for education comparison.")
-        else:
-            fig = px.box(
-                education_salary,
-                x="Education",
+        with st.container(border=True, key="viz-employee-insights-education"):
+            if education_salary.empty:
+                st.info("No numeric salaries are available for education comparison.")
+            else:
+                fig = px.box(
+                    education_salary,
+                    x="Education",
+                    y="Salary",
+                    color="Education",
+                    points="outliers",
+                    title="Salary by education level",
+                )
+                fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
+                st.plotly_chart(fig_theme(fig), width="stretch")
+
+    relation_col, experience_col = st.columns(2)
+    with relation_col:
+        with st.container(border=True, key="viz-employee-insights-age-salary"):
+            plot = _plot_sample(age_salary)
+            fig = px.scatter(
+                plot,
+                x="Age",
                 y="Salary",
-                color="Education",
-                points="outliers",
-                title="Salary by education level",
+                color="Department",
+                hover_data=[column for column in ("Name", "Education", "Experience") if column in plot],
+                opacity=0.72,
+                render_mode="webgl",
+                title="Age versus monthly salary",
+            )
+            fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
+            st.plotly_chart(fig_theme(fig), width="stretch")
+    with experience_col:
+        with st.container(border=True, key="viz-employee-insights-experience-salary"):
+            plot = _plot_sample(experience_salary)
+            fig = px.scatter(
+                plot,
+                x="Experience",
+                y="Salary",
+                color="Department",
+                hover_data=[column for column in ("Name", "Education", "Age") if column in plot],
+                opacity=0.72,
+                render_mode="webgl",
+                title="Experience versus monthly salary",
             )
             fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
             st.plotly_chart(fig_theme(fig), width="stretch")
 
-    relation_col, experience_col = st.columns(2)
-    with relation_col:
-        plot = _plot_sample(age_salary)
-        fig = px.scatter(
-            plot,
-            x="Age",
-            y="Salary",
-            color="Department",
-            hover_data=[column for column in ("Name", "Education", "Experience") if column in plot],
-            opacity=0.72,
-            render_mode="webgl",
-            title="Age versus monthly salary",
-        )
-        fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-        st.plotly_chart(fig_theme(fig), width="stretch")
-    with experience_col:
-        plot = _plot_sample(experience_salary)
-        fig = px.scatter(
-            plot,
-            x="Experience",
-            y="Salary",
-            color="Department",
-            hover_data=[column for column in ("Name", "Education", "Age") if column in plot],
-            opacity=0.72,
-            render_mode="webgl",
-            title="Experience versus monthly salary",
-        )
-        fig.update_yaxes(tickprefix="₹", tickformat=",.0f")
-        st.plotly_chart(fig_theme(fig), width="stretch")
-
     salary_col, cluster_col = st.columns(2)
     with salary_col:
-        if valid_salary.empty:
-            st.info("No numeric salaries are available for a distribution.")
-        else:
-            fig = px.histogram(
-                data.dropna(subset=["Salary"]),
-                x="Salary",
-                nbins=35,
-                marginal="box",
-                title="Monthly salary distribution",
-            )
-            fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
-            st.plotly_chart(fig_theme(fig), width="stretch")
+        with st.container(border=True, key="viz-employee-insights-salary-distribution"):
+            if valid_salary.empty:
+                st.info("No numeric salaries are available for a distribution.")
+            else:
+                fig = px.histogram(
+                    data.dropna(subset=["Salary"]),
+                    x="Salary",
+                    nbins=35,
+                    marginal="box",
+                    title="Monthly salary distribution",
+                )
+                fig.update_xaxes(tickprefix="₹", tickformat=",.0f")
+                st.plotly_chart(fig_theme(fig), width="stretch")
     with cluster_col:
-        if clustered.empty:
-            st.info("No K-Means cluster profiles are available.")
-        else:
-            st.markdown("**K-Means employee characteristics**")
-            _profile_table(cluster_profiles(clustered, clustered["Cluster"]), money)
-            st.caption("Salary is compared after clustering; it is not used to form these groups.")
+        with st.container(border=True, key="viz-employee-insights-clusters"):
+            if clustered.empty:
+                st.info("No K-Means cluster profiles are available.")
+            else:
+                st.markdown("**K-Means employee characteristics**")
+                _profile_table(cluster_profiles(clustered, clustered["Cluster"]), money)
+                st.caption("Salary is compared after clustering; it is not used to form these groups.")
